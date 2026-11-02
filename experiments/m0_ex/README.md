@@ -45,12 +45,25 @@ existing output file, or an in-place overwrite. It preserves untouched
 source bytes and the selected line's newline, saves to a distinct file and
 reopens that file for a byte comparison.
 
-**Single-writer limitation:** this spike does not provide cross-process
-locking, atomic transaction semantics for an externally changing source,
-or crash-safe/partial-write recovery. Its narrow output verification must
-not be presented as the future SHO save/commit contract. It also has no
-Undo, editor dirty buffer, persistent stable Occurrence ID, review or
-publication capability.
+**Concurrency and partial-effect limitation:** the initial spike had only
+an optimistic base digest check before creating a working file. A concurrently
+changed source could therefore produce an output while the command still
+exited successfully with `sourceLeftUnchanged=false`. The current *test-only*
+spike now rereads the source **before** publishing the output and **after**
+reopening it. If a source change is observed before publication, exit 2
+(`InputConflict`) leaves no output. If it is observed after publication,
+exit 3 (`SourceChangedAfterPublication`) reports
+`workingCopyCreated=true`, `reconciliationRequired=true`, and the
+published path/detected source digest. The output is retained rather than
+silently deleted or called a successful accepted revision.
+
+**These are bounded observations, NOT an atomic cross-process CAS.**
+A source can still change between checks (including ABA changes), and
+the file is currently created via an exclusive open/write rather than a
+fully crash-safe staged/atomic publication protocol. An I/O failure may
+leave a partial output. Real concurrent writers, durable flush/recovery,
+locking, conflict UI, Undo, editor dirty buffers and persistent Occurrence
+identity remain **NOT RUN** for SHO product acceptance.
 
 ## Evidence and explicit non-evidence
 
@@ -81,3 +94,20 @@ consumer reading the **actual Markdown bytes**, followed by a separate
 SHO Save/Reopen and editor-to-consumer test. Do not silently adopt this
 temporary Python implementation as the SHO product language or a second
 source-of-truth implementation.
+
+## Deterministic source-drift regression cases
+
+The new unit cases instrument `Path.read_bytes` to modify the fixture
+source on its second read (before creating the output) and on its third
+read (after publishing a new working copy). They require two different
+outcomes: **no new output** for the first case and **explicit partial
+publication** for the second. An additional unit checks the CLI's
+exit-3/error-JSON mapping.
+
+The 10 previously reported unittest passes are a historical local
+observation, not a claim that the modified GitHub branch has already
+passed the full suite. A separate minimal local reproduction of the
+new file-I/O branch returned **2/2 PASS**, but that reproduction is **not**
+the same as executing the complete PR #13 GitHub files. The branch's
+updated 13-test suite and external CI must be run and recorded separately
+before extending the acceptance claim.
