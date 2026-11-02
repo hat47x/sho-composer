@@ -275,5 +275,50 @@ class M0ExperimentTests(unittest.TestCase):
             self.assertTrue(dst.exists())
             self.assertEqual(src.read_bytes(), self.raw)
 
+    def test_same_content_from_distinct_paths_is_not_same_source_identity(self):
+        # Content-index equality is not a proof that the document occurrence
+        # originated from the same logical source or filesystem location.
+        with TemporaryDirectory() as root:
+            first, second = Path(root) / "left.md", Path(root) / "right.md"
+            first.write_bytes(self.raw)
+            second.write_bytes(self.raw)
+            self.assertNotEqual(first.resolve(), second.resolve())
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            a, b = inspect(first.read_bytes()), inspect(second.read_bytes())
+            self.assertEqual(a, b)  # CLI inspect(raw) currently has no locator.
+            self.assertEqual(a["sourceSha256"], b["sourceSha256"])
+            self.assertNotIn("sourceLocator", a)
+            # A consumer MUST keep origin/DocumentOccurrence separately.
+
+    def test_aba_rewrite_between_checks_is_not_detectable_by_digest_alone(self):
+        # An actor can rewrite A->B->A between snapshot checks. Successful
+        # rereads and equal SHA-256 do NOT prove an unchanged source history.
+        original_read = Path.read_bytes
+        selected = "  - [論文A](https://example.org/a) — 別の観点から再掲"
+        with TemporaryDirectory() as root:
+            src, dst = Path(root) / "source.md", Path(root) / "working.md"
+            src.write_bytes(self.raw)
+            visits, rewritten_and_restored = 0, False
+            def aba_read(path):
+                nonlocal visits, rewritten_and_restored
+                if path == src:
+                    visits += 1
+                    if visits == 3:
+                        src.write_bytes(self.raw + b"\n<!-- concurrent B -->\n")
+                        self.assertNotEqual(original_read(src), self.raw)
+                        src.write_bytes(self.raw)
+                        rewritten_and_restored = True
+                return original_read(path)
+            with patch.object(Path, "read_bytes", aba_read):
+                record = revise_to_new_file(src, dst, sha256(self.raw).hexdigest(),
+                                             6, selected, selected + "（追補）")
+            self.assertTrue(rewritten_and_restored)
+            self.assertEqual(visits, 3)
+            self.assertTrue(record["sourceLeftUnchanged"])
+            self.assertEqual(src.read_bytes(), self.raw)
+            self.assertTrue(dst.exists())
+            # The observed result is a bounded snapshot consistency claim,
+            # not a proof that the source has never changed.
+
 if __name__ == "__main__":
     unittest.main()
