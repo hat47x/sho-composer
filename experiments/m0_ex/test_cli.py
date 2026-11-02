@@ -208,5 +208,72 @@ class M0ExperimentTests(unittest.TestCase):
         self.assertEqual(value["linkOccurrenceCount"], 5)
         self.assertEqual(value["parserPreset"], "commonmark")
 
+    def test_partial_output_write_is_explicitly_reconciliation_required(self):
+        selected = "  - [論文A](https://example.org/a) — 別の観点から再掲"
+        original_open = Path.open
+        class PartialWrite:
+            def __init__(self, handle):
+                self.handle = handle
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                self.handle.close()
+            def write(self, data):
+                self.handle.write(data[:13])
+                self.handle.flush()
+                raise OSError("injected disk-full after 13 bytes")
+            def flush(self):
+                return self.handle.flush()
+        with TemporaryDirectory() as root:
+            src, dst = Path(root) / "source.md", Path(root) / "working.md"
+            src.write_bytes(self.raw)
+            def injected_open(path, mode="r", *args, **kwargs):
+                handle = original_open(path, mode, *args, **kwargs)
+                return PartialWrite(handle) if path == dst and mode == "xb" else handle
+            stderr = StringIO()
+            with patch.object(Path, "open", injected_open):
+                with redirect_stderr(stderr):
+                    status = main(["revise-line", "--input", str(src), "--output", str(dst),
+                                   "--expected-sha256", sha256(self.raw).hexdigest(),
+                                   "--line", "6", "--expected-line", selected,
+                                   "--replacement-line", selected + "（追補）"])
+            self.assertEqual(status, 4)
+            result = json.loads(stderr.getvalue())
+            self.assertEqual(result["error"], "WorkingCopyPublicationUncertain")
+            self.assertTrue(result["workingCopyMayExist"])
+            self.assertTrue(result["reconciliationRequired"])
+            self.assertEqual(result["workingCopyPath"], str(dst))
+            self.assertEqual(dst.read_bytes(), self.raw[:13])
+            self.assertEqual(src.read_bytes(), self.raw)
+
+    def test_source_recheck_io_failure_after_publication_is_not_clean_failure(self):
+        selected = "  - [論文A](https://example.org/a) — 別の観点から再掲"
+        original_read = Path.read_bytes
+        with TemporaryDirectory() as root:
+            src, dst = Path(root) / "source.md", Path(root) / "working.md"
+            src.write_bytes(self.raw)
+            source_reads = 0
+            def injected_read(path):
+                nonlocal source_reads
+                if path == src:
+                    source_reads += 1
+                    if source_reads == 3:
+                        raise OSError("injected source recheck I/O failure")
+                return original_read(path)
+            stderr = StringIO()
+            with patch.object(Path, "read_bytes", injected_read):
+                with redirect_stderr(stderr):
+                    status = main(["revise-line", "--input", str(src), "--output", str(dst),
+                                   "--expected-sha256", sha256(self.raw).hexdigest(),
+                                   "--line", "6", "--expected-line", selected,
+                                   "--replacement-line", selected + "（追補）"])
+            self.assertEqual(status, 4)
+            self.assertEqual(source_reads, 3)
+            result = json.loads(stderr.getvalue())
+            self.assertTrue(result["workingCopyMayExist"])
+            self.assertTrue(result["reconciliationRequired"])
+            self.assertTrue(dst.exists())
+            self.assertEqual(src.read_bytes(), self.raw)
+
 if __name__ == "__main__":
     unittest.main()
