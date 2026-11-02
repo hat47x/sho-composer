@@ -54,8 +54,8 @@ publication capability.
 
 ## Evidence and explicit non-evidence
 
-Local observation (2026-11-03 JST): 9 of 9 Python unittest cases PASS,
-including a subprocess CLI invocation and a temporary-file revision/reopen,
+Local observation (2026-11-03 JST): 10 of 10 Python unittest cases PASS,
+including subprocess CLI inspect, actual CLI revision/reopen and stale rejection,
 stale-SHA refusal despite equal Link counts, no output overwrite, reference
 definition change outside the Inline Link, parent reindent while URL list is
 unchanged, and inspect without a Python socket connection. This is
