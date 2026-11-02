@@ -102,6 +102,35 @@ class M0ExperimentTests(unittest.TestCase):
         self.assertEqual(before["linkOccurrences"][1]["parentListItemStartLine"], 4)
         self.assertEqual(after["linkOccurrences"][1]["parentListItemStartLine"], 3)
 
+    def test_cli_subprocess_revision_and_stale_rejection(self):
+        sha = sha256(self.raw).hexdigest()
+        selected = "  - [論文A](https://example.org/a) — 別の観点から再掲"
+        with TemporaryDirectory() as root:
+            src, dest = Path(root) / "source.md", Path(root) / "work.md"
+            src.write_bytes(self.raw)
+            command = [sys.executable, "-m", "experiments.m0_ex.cli", "revise-line",
+                       "--input", str(src), "--output", str(dest),
+                       "--expected-sha256", sha, "--line", "6",
+                       "--expected-line", selected,
+                       "--replacement-line", selected + "（追補）"]
+            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["sourceLeftUnchanged"])
+            self.assertEqual(src.read_bytes(), self.raw)
+            self.assertEqual(inspect(dest.read_bytes())["linkOccurrenceCount"], 5)
+            another = Path(root) / "second.md"
+            # A simpler deliberate stale digest call is tested below.
+            stale = subprocess.run([
+                sys.executable, "-m", "experiments.m0_ex.cli", "revise-line",
+                "--input", str(dest), "--output", str(another),
+                "--expected-sha256", sha, "--line", "6",
+                "--expected-line", selected,
+                "--replacement-line", "irrelevant"
+            ], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(stale.returncode, 2)
+            self.assertEqual(json.loads(stale.stderr)["error"], "InputConflict")
+            self.assertFalse(another.exists())
+
     def test_cli_subprocess_inspect(self):
         cmd = [sys.executable, "-m", "experiments.m0_ex.cli", "inspect",
                "--input", str(FIXTURE)]
