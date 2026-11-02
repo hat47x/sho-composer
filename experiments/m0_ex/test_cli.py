@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from experiments.m0_ex.cli import InputConflict, inspect, revise_to_new_file
+from experiments.m0_ex.cli import InputConflict, SourceChangedAfterPublication, inspect, revise_to_new_file
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "plan/research/fixtures/RI-L0-01.md"
@@ -105,6 +105,53 @@ class M0ExperimentTests(unittest.TestCase):
                          [v["href"] for v in after["linkOccurrences"]])
         self.assertEqual(before["linkOccurrences"][1]["parentListItemStartLine"], 4)
         self.assertEqual(after["linkOccurrences"][1]["parentListItemStartLine"], 3)
+
+    def test_source_drift_before_publication_refuses_without_output(self):
+        selected = "  - [論文A](https://example.org/a) — 別の観点から再掲"
+        original_read = Path.read_bytes
+        with TemporaryDirectory() as root:
+            src, dst = Path(root) / "source.md", Path(root) / "working.md"
+            src.write_bytes(self.raw)
+            source_reads = 0
+            def concurrent_read(path):
+                nonlocal source_reads
+                if path == src:
+                    source_reads += 1
+                    if source_reads == 2:
+                        src.write_bytes(self.raw + b"\n<!-- other writer -->\n")
+                return original_read(path)
+            with patch.object(Path, "read_bytes", concurrent_read):
+                with self.assertRaises(InputConflict) as ctx:
+                    revise_to_new_file(src, dst, sha256(self.raw).hexdigest(), 6,
+                                       selected, selected + "（追補）")
+            self.assertNotIsInstance(ctx.exception, SourceChangedAfterPublication)
+            self.assertEqual(source_reads, 2)
+            self.assertFalse(dst.exists())
+
+    def test_source_drift_after_publication_reports_partial_effect(self):
+        selected = "  - [論文A](https://example.org/a) — 別の観点から再掲"
+        original_read = Path.read_bytes
+        with TemporaryDirectory() as root:
+            src, dst = Path(root) / "source.md", Path(root) / "working.md"
+            src.write_bytes(self.raw)
+            source_reads = 0
+            def concurrent_read(path):
+                nonlocal source_reads
+                if path == src:
+                    source_reads += 1
+                    if source_reads == 3:
+                        src.write_bytes(self.raw + b"\n<!-- other writer -->\n")
+                return original_read(path)
+            with patch.object(Path, "read_bytes", concurrent_read):
+                with self.assertRaises(SourceChangedAfterPublication) as ctx:
+                    revise_to_new_file(src, dst, sha256(self.raw).hexdigest(), 6,
+                                       selected, selected + "（追補）")
+            self.assertEqual(source_reads, 3)
+            self.assertTrue(dst.exists(), "working copy is preserved for reconciliation")
+            self.assertEqual(ctx.exception.output_path, str(dst))
+            self.assertEqual(ctx.exception.observed_sha256, sha256(src.read_bytes()).hexdigest())
+            self.assertIn("（追補）".encode(), dst.read_bytes())
+            self.assertNotEqual(src.read_bytes(), self.raw)
 
     def test_cli_subprocess_revision_and_stale_rejection(self):
         sha = sha256(self.raw).hexdigest()
