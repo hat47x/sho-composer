@@ -1,0 +1,98 @@
+{
+  "note": "Test-only expected projection, not an accepted SHO storage/API schema. Lines are 1-based starts of containing Markdown blocks; no exact inline byte span is asserted.",
+  "fixture": "RI-L0-01.md",
+  "parserReference": "CommonMark 0.31.2 (Node markdown-it parity not yet tested)",
+  "heading": "計算アルゴリズム研究",
+  "linkOccurrenceCount": 5,
+  "targetCandidateCount": 4,
+  "linkOccurrences": [
+    {
+      "case": "O1",
+      "line": 4,
+      "parentListItemLine": 3,
+      "listItemLine": 4,
+      "label": "論文A",
+      "resolvedHref": "https://example.org/a"
+    },
+    {
+      "case": "O2",
+      "line": 5,
+      "parentListItemLine": 4,
+      "listItemLine": 5,
+      "label": "補足B",
+      "resolvedHref": "https://example.org/b",
+      "resolvedVia": "paper-b first definition"
+    },
+    {
+      "case": "O3",
+      "line": 6,
+      "parentListItemLine": 3,
+      "listItemLine": 6,
+      "label": "論文A",
+      "resolvedHref": "https://example.org/a"
+    },
+    {
+      "case": "O4",
+      "line": 9,
+      "parentListItemLine": 8,
+      "listItemLine": 9,
+      "label": "論文C",
+      "resolvedHref": "https://example.org/c"
+    },
+    {
+      "case": "O5",
+      "line": 9,
+      "parentListItemLine": 8,
+      "listItemLine": 9,
+      "label": "実装D",
+      "resolvedHref": "https://example.org/d"
+    }
+  ],
+  "excluded": [
+    {
+      "line": 10,
+      "reason": "reference label missing: no Link token"
+    },
+    {
+      "line": 13,
+      "reason": "fenced code content: no Link token"
+    },
+    {
+      "line": 16,
+      "reason": "reference definition: not an occurrence"
+    },
+    {
+      "line": 17,
+      "reason": "duplicate reference definition: first definition wins; not an occurrence"
+    }
+  ],
+  "assertedRelations": [
+    {
+      "kind": "list-item-containment",
+      "parentLine": 4,
+      "childLine": 5,
+      "academicEdge": "unknown"
+    },
+    {
+      "kind": "same-URL-different-occurrence",
+      "occurrences": [
+        "O1",
+        "O3"
+      ],
+      "sourceIdentity": "candidate-only"
+    },
+    {
+      "kind": "same-list-item-different-links",
+      "occurrences": [
+        "O4",
+        "O5"
+      ]
+    }
+  ],
+  "disallowedClaims": [
+    "O2 cites O1",
+    "The linked papers have been fetched or read",
+    "The target URL uniquely identifies a fixed paper version",
+    "A link's exact byte offsets can be derived from markdown-it block token.map alone"
+  ]
+}
