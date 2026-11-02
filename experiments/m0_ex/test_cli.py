@@ -1,5 +1,7 @@
 """M0-EX experiment tests against independently fixed RI-L0-01 fixture."""
 import json
+from contextlib import redirect_stderr
+from io import StringIO
 from hashlib import sha256
 from pathlib import Path
 import socket
@@ -9,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from experiments.m0_ex.cli import InputConflict, SourceChangedAfterPublication, inspect, revise_to_new_file
+from experiments.m0_ex.cli import InputConflict, SourceChangedAfterPublication, inspect, main, revise_to_new_file
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "plan/research/fixtures/RI-L0-01.md"
@@ -152,6 +154,22 @@ class M0ExperimentTests(unittest.TestCase):
             self.assertEqual(ctx.exception.observed_sha256, sha256(src.read_bytes()).hexdigest())
             self.assertIn("（追補）".encode(), dst.read_bytes())
             self.assertNotEqual(src.read_bytes(), self.raw)
+
+    def test_cli_distinguishes_post_publication_conflict_exit_3(self):
+        problem = SourceChangedAfterPublication(Path("/illustrative/new.md"), "observed-example-sha")
+        error = StringIO()
+        command = ["revise-line", "--input", "/illustrative/source.md",
+                   "--output", "/illustrative/new.md", "--expected-sha256", "oldsha",
+                   "--line", "1", "--expected-line", "a", "--replacement-line", "b"]
+        with patch("experiments.m0_ex.cli.revise_to_new_file", side_effect=problem):
+            with redirect_stderr(error):
+                status = main(command)
+        self.assertEqual(status, 3)
+        diagnostic = json.loads(error.getvalue())
+        self.assertTrue(diagnostic["workingCopyCreated"])
+        self.assertTrue(diagnostic["reconciliationRequired"])
+        self.assertEqual(diagnostic["workingCopyPath"], "/illustrative/new.md")
+        self.assertEqual(diagnostic["error"], "SourceChangedAfterPublication")
 
     def test_cli_subprocess_revision_and_stale_rejection(self):
         sha = sha256(self.raw).hexdigest()
