@@ -53,3 +53,15 @@ These are deterministic injected failures; they do **not** prove atomic cross-pr
 - Draft #11 owns the separate published synthetic paper→design→code pilot; Draft #12 owns the Markdown fixture/Oracle; Draft #13 owns the test-only CLI spike.
 
 No production Host/Registry, second document SSOT, second evidence store, or academic citation semantics are introduced.
+
+
+## 2026-11-03 additional independent negative probes: source identity / ABA
+
+Two further test-only cases were added to the previously verified 15-test suite:
+
+- **Same bytes, different locations**: two distinct files with byte-identical Markdown produce identical content-only inspect(raw) projections and identical SHA-256, demonstrating that the current prototype does **not** establish the original document/location/Occurrence identity. A separate Source/Document reference is needed by consumers.
+- **A→B→A history**: a deterministic injected concurrent actor rewrites the source to different bytes B and then restores A just before the final reread. The spike returns a locally successful result (sourceLeftUnchanged=true) because its two read checkpoints observed A, even though a real intervening write occurred. This **exposes a known limitation**, not a successful ABA-prevention feature. A versioned storage/fence is needed if a consumer requires no-intervening-write assurance.
+
+**Actual local command run** (same command as above): **17/17 unittest PASS**, 0 failures/0 errors, 2.898 sec on Python 3.13.5 / markdown-it-py 4.2.0. The exact test_cli.py bytes used for this run have Git blob SHA 3f88881c0cb7f192253467f46e28b2e96e228304, identical to the GitHub branch after update. CLI and fixed fixture remain at blob SHAs 64c33b852b3afc41fda9c4a29fb3368eaea74c4e and 84b92dc7fc8e3a7e7ae77fa10ebe22df8f975590. The command was run in a local reconstructed directory, **not** by GitHub CI.
+
+The [M0 consumer handoff matrix](./M0_SNAPSHOT_SOURCE_IDENTITY_AND_ABA_HANDOFF_2026-11-03.md) specifies identity, parser/source snapshots, output effects, and future M0 acceptance without promoting this Python spike to the SHO product. **Source identity, absence of ABA and cross-process atomicity are explicitly NOT demonstrated**.
