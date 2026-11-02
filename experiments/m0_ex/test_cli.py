@@ -23,6 +23,10 @@ class M0ExperimentTests(unittest.TestCase):
         self.assertEqual(result["linkOccurrenceCount"], 5)
         self.assertEqual(len(result["distinctHrefCandidates"]), 4)
         links = result["linkOccurrences"]
+        self.assertEqual([x["label"] for x in links],
+                         ["論文A", "補足B", "論文A", "論文C", "実装D"])
+        self.assertEqual([x["headingPath"] for x in links],
+                         [["計算アルゴリズム研究"]] * 5)
         self.assertEqual([x["href"] for x in links], [
             "https://example.org/a", "https://example.org/b",
             "https://example.org/a", "https://example.org/c", "https://example.org/d"])
