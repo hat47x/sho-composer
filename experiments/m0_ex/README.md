@@ -111,3 +111,34 @@ new file-I/O branch returned **2/2 PASS**, but that reproduction is **not**
 the same as executing the complete PR #13 GitHub files. The branch's
 updated 13-test suite and external CI must be run and recorded separately
 before extending the acceptance claim.
+
+## 2026-11-03: publication and source-recheck failure outcomes (test-only)
+
+| Exit | Observed branch | Working-copy interpretation |
+| --- | --- | --- |
+| 0 | Output reopened byte-identically and source reread unchanged | Narrow observed success, not a cross-process CAS |
+| 2 | Input conflict or existing output is rejected | No working copy is intentionally published on these paths |
+| 3 | Working copy reopened, then source reread detects change | Output retained; reconcile against changed source |
+| 4 | I/O error **after output file was opened** or on final source reread | Output may exist or be partial; reconcile before retry |
+
+Exit 4 returns JSON fields workingCopyPath, workingCopyMayExist=true,
+reconciliationRequired=true, effectStatus=partial_or_unknown. A simulated
+write failure after 13 bytes formerly returned generic exit 2 despite a
+partial file. A post-publication source read failure also previously returned
+exit 2 even though the new file had been written. Both now return exit 4.
+
+**Local independent verification**: Python 3.13.5 / markdown-it-py 4.2.0,
+15/15 unittest PASS. The local CLI/test/RI-L0-01 fixture have Git blob IDs
+64c33b852b3afc41fda9c4a29fb3368eaea74c4e,
+af97757665b0f85d08be25bfac7301d7b066c728, and
+84b92dc7fc8e3a7e7ae77fa10ebe22df8f975590, matching GitHub files.
+A verification evidence note is added separately. This is NOT GitHub CI,
+SHO product tests, Node/VSCode, crash safety, or Owner acceptance.
+
+**Known limits**: The output can be left partially written, and even exit 0
+does not provide an atomic source-and-output transaction. OS-level crashes,
+ABA updates, write failure during exclusive open, fsync/rename durability,
+cross-process locking, symlink/path races, and post-return source changes are
+NOT RUN. The next product gate must define staged atomic publication plus
+recovery and durable evidence; no specialized SHO Host or second ledger is
+implied by this exploratory Python status contract.
