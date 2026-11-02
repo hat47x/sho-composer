@@ -13,6 +13,14 @@ from markdown_it import MarkdownIt
 class InputConflict(ValueError):
     """Revision is stale or source line no longer matches."""
 
+class SourceChangedAfterPublication(InputConflict):
+    """The new working file exists, but the source changed during the operation."""
+
+    def __init__(self, output_path: Path, observed_sha256: str):
+        self.output_path = str(output_path)
+        self.observed_sha256 = observed_sha256
+        super().__init__("Source changed after working copy creation; output retained for reconciliation")
+
 def inspect(raw: bytes, preset: str = "commonmark") -> dict:
     if preset not in {"commonmark", "default"}:
         raise ValueError("Unsupported parser preset")
@@ -93,14 +101,22 @@ def revise_to_new_file(source: Path, output: Path, expected_sha256: str,
         raise InputConflict("Selected line text has changed")
     rows[line - 1] = replacement_line.encode("utf-8") + ending
     changed = b"".join(rows)
+    # This reduces a known race window; it does NOT implement a cross-process CAS.
+    if source.read_bytes() != raw:
+        raise InputConflict("Source changed after validation, before output creation")
     with output.open("xb") as stream:
         stream.write(changed)
         stream.flush()
     if output.read_bytes() != changed:
         raise OSError("Working copy differs after reopening")
+    observed = source.read_bytes()
+    if observed != raw:
+        # Do not treat a published output as a clean success when the base moved.
+        # Preserve the new file; return a distinct partially-completed outcome.
+        raise SourceChangedAfterPublication(output, sha256(observed).hexdigest())
     return {
         "sourceSha256": digest, "workingCopySha256": sha256(changed).hexdigest(),
-        "workingCopyPath": str(output), "sourceLeftUnchanged": source.read_bytes() == raw
+        "workingCopyPath": str(output), "sourceLeftUnchanged": True
     }
 
 def main(argv=None):
@@ -125,6 +141,14 @@ def main(argv=None):
                                        args.line, args.expected_line, args.replacement_line)
         print(json.dumps(value, ensure_ascii=False, indent=2))
         return 0
+    except SourceChangedAfterPublication as exc:
+        print(json.dumps({
+            "error": type(exc).__name__, "message": str(exc),
+            "workingCopyPath": exc.output_path, "workingCopyCreated": True,
+            "observedSourceSha256": exc.observed_sha256,
+            "reconciliationRequired": True,
+        }, ensure_ascii=False), file=sys.stderr)
+        return 3
     except (InputConflict, OSError, UnicodeError, ValueError) as exc:
         print(json.dumps({"error": type(exc).__name__, "message": str(exc)},
                          ensure_ascii=False), file=sys.stderr)
