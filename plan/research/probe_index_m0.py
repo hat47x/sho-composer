@@ -94,6 +94,30 @@ class M0BoundaryProbe(unittest.TestCase):
         self.assertEqual(after.occurrence_links[1]["parent_list_item_line"], 3)
         self.assertFalse(still_applicable(before, changed.encode(), "commonmark"))
 
+    def test_reference_definition_update_rebinds_unmodified_inline_link(self):
+        original = (ROOT / "fixtures" / "RI-L0-01.md").read_bytes()
+        old = observe(original)
+        updated = original.replace(b"[paper-b]: https://example.org/b ",
+                                   b"[paper-b]: https://example.org/new-b ", 1)
+        new = observe(updated)
+        self.assertEqual(len(old.occurrence_links), len(new.occurrence_links))
+        self.assertEqual(old.occurrence_links[1]["line"], new.occurrence_links[1]["line"])
+        self.assertEqual(old.occurrence_links[1]["href"], "https://example.org/b")
+        self.assertEqual(new.occurrence_links[1]["href"], "https://example.org/new-b")
+        self.assertFalse(still_applicable(old, updated, "commonmark"))
+
+    def test_unreferenced_duplicate_definition_changes_bytes_not_resolved_link(self):
+        original = (ROOT / "fixtures" / "RI-L0-01.md").read_bytes()
+        old = observe(original)
+        updated = original.replace(b"[paper-b]: https://example.org/other-b ",
+                                   b"[paper-b]: https://example.org/other-new-b ", 1)
+        new = observe(updated)
+        self.assertEqual(old.occurrence_links, new.occurrence_links)
+        self.assertNotEqual(old.digest, new.digest)
+        self.assertFalse(still_applicable(old, updated, "commonmark"))
+        # A more selective semantic cache may reuse an equivalent projection only
+        # after verifying the dependency graph; raw revision still differs.
+
     def test_parser_profile_change_invalidates_result_even_when_bytes_same(self):
         raw = (ROOT / "fixtures" / "RI-L0-01.md").read_bytes()
         result = observe(raw, "commonmark")
