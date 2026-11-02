@@ -93,3 +93,26 @@ Draft #11の公開例はOPEN設計確認に用いる。未知入力への汎化�
 4. 外部リンクを列挙する操作、実際に取得する操作、AIへ送る操作、クリック遷移する操作の実作用を分ける。許可と到達性は#6/#10の既存Ownerで観測。
 
 この追補はDraft PR #12の研究fixtureとテストに限る。製品の正式Parser/安全契約/公開SchemaやL0の全URL列挙保証を採用したものではない。
+
+
+## 2026-11-02 追補：M0-EXのSnapshot/編集/参照定義依存を実行可能な負例へ（Python局所7/7 PASS）
+
+[SHO #1 M0-EXの製品実証提案](https://github.com/hat47x/sho-composer/issues/1#issuecomment-6579906403)、[#2のEditor dirty buffer／後着結果](https://github.com/hat47x/sho-composer/issues/2#issuecomment-6576985032)、[#3のCLI Snapshotとcache](https://github.com/hat47x/sho-composer/issues/3#issuecomment-6577281747)を受け、[probe_index_m0.py](./probe_index_m0.py)を追加。固定fixture RI-L0-01を、Python 3＋markdown-it-py 4.2.0で扱う**test-onlyの別々の7 unittest**をローカル実行し、**7/7 PASS（0.015秒）**を観測した。
+
+| Probe | 同じ値だけでは見落とす差分 | 実際に確かめたこと |
+| --- | --- | --- |
+| M0-P1 | 同じURLが二箇所ある | fixture bytesを別ディスクファイルへ書き戻してread、5 Link/4 URLと2 Occurrenceの確認 |
+| M0-P2 | 一箇所の説明だけ変更 | 同URLの他Occurrenceの説明を変更せず、再パース結果を確認 |
+| M0-P3 | Link数もunique URL数も同じ | CのURLを別URLへ変更した後、旧digestの観測をcurrentとして使わない |
+| M0-P4 | URL列がまったく同じ | BをAの子から上位の兄弟へ字下げ変更するとParent関係が変わる |
+| M0-P5 | Markdown原文bytesが同じ | Parser profileをcommonmark→defaultへ変更したとき旧解析結果は現在の対象設定へ適用できない |
+| M0-P6 | Link inline部分は一文字も変更なし | 後方の参照型Link定義の実URLだけ変えると、Bの実効hrefが変わる |
+| M0-P7 | Link構文・実効href・個数がすべて不変 | 後方の**無効な重複参照定義**だけ変更してもSource digestは変わる（表示意味が同じ可能性は別検証） |
+
+**特に重要な2つの設計帰結**：
+1. 「リンク個数一致」「URL候補件数一致」「変更したInline nodeだけを解析」「見かけの画面が同じ」は、旧Index・資料Slice・著者説明の現在適用性の根拠にならない。参照型Linkは**別行にある定義の変更**で実効値が変わる。字下げ変更もLink数では検出できない。最初の正当性基準は**実消費Document byte版＋Parser profileでの全文再解析**とする。
+2. Source bytesが変わっても、結果のLink Projectionが意味的に不変となる変更がある（今回の重複定義変更）。**正本の文書Revisionを変えないこと**と**安全に影響なしと観測した特定Projectionを再利用すること**は別。後段の増分解析／キャッシュでは依存関係と出力差分に基づき局所再計算を最適化できるが、初期M0-EXは全文解析の期待値と比較する。
+
+**観測の限界**：この7/7はローカルの独立Python probeの動作だけ。P1はPython tempfileへのbytes書込み・再読取でありSHO製品の保存再開ではない。P2は1箇所の原文置換であり、実UIのUndo・競合・安定Occurrence IDの証明ではない。P3〜P7は小さなapplicability関数による**既知の版不一致拒否**であり、非同期SHO Consumerの後着応答制御、永久ID、MD Editor、Node Parser、実CLI、MMI/TEI接続、実Harness/AIのE2Eを証明しない。
+
+**実装レーンへの引渡し**：M0-EXの最初の製品受入は、同じ固定fixtureでNode/製品Parserの実token結果、原文版の実消費、出現単位の編集・保存・再開、current Indexの採用・旧結果の拒否、完全性scopeの説明を別々に観測する。製品Parserで結果が一致しない場合、今回のPython期待票を絶対的な製品正本にはせず、仕様・実Parser設定・受入基準を照合する。既存Draft #11の論文→コードOracleとも別レーンとする。
