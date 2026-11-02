@@ -142,3 +142,13 @@ cross-process locking, symlink/path races, and post-return source changes are
 NOT RUN. The next product gate must define staged atomic publication plus
 recovery and durable evidence; no specialized SHO Host or second ledger is
 implied by this exploratory Python status contract.
+
+
+## Local negative findings: same-content identity and ABA (17/17 test-only)
+
+[Source identity / ABA acceptance matrix](./M0_SNAPSHOT_SOURCE_IDENTITY_AND_ABA_HANDOFF_2026-11-03.md) and [verification evidence](./VERIFICATION_2026-11-03.md) record two additional injected cases:
+
+- Two **different** source files containing **identical Markdown bytes** produce identical content-only index JSON and SHA-256. They are not necessarily the same document, paper/source identity, document occurrence, permission or review target.
+- If another writer changes the source A→B→A between the two reads, the current digest-only spike reports local success despite an intervening write. This proves the reread/digest protocol is **not** a history-based concurrency fence. The test deliberately expects that limitation; it does not implement an ABA fix.
+
+Local Python 3.13.5 / markdown-it-py 4.2.0 verification: **17/17 PASS**, current test_cli.py Git blob 3f88881c0cb7f192253467f46e28b2e96e228304. External CI and real SHO product tests remain NOT RUN. Product owner must choose an existing versioned store/fence or express unknown when claiming no intervening change; do not introduce a new mandatory Host, Registry or second ledger by default.
