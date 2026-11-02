@@ -21,6 +21,13 @@ class SourceChangedAfterPublication(InputConflict):
         self.observed_sha256 = observed_sha256
         super().__init__("Source changed after working copy creation; output retained for reconciliation")
 
+class WorkingCopyPublicationUncertain(OSError):
+    """A working copy may have been published, but its contents/state are not verified."""
+
+    def __init__(self, output_path: Path, reason: str):
+        self.output_path = str(output_path)
+        super().__init__(reason)
+
 def inspect(raw: bytes, preset: str = "commonmark") -> dict:
     if preset not in {"commonmark", "default"}:
         raise ValueError("Unsupported parser preset")
@@ -80,7 +87,7 @@ def revise_to_new_file(source: Path, output: Path, expected_sha256: str,
                        line: int, expected_line: str, replacement_line: str) -> dict:
     """Write to a NEW working file only, not in place.
 
-    Local single-writer experiment; concurrent source mutation is not guarded.
+    Local experiment; no atomic cross-process CAS or crash-safe publication.
     """
     if line < 1 or any("\n" in s or "\r" in s for s in (expected_line, replacement_line)):
         raise ValueError("Expected positive line and single-line edits")
@@ -104,12 +111,22 @@ def revise_to_new_file(source: Path, output: Path, expected_sha256: str,
     # This reduces a known race window; it does NOT implement a cross-process CAS.
     if source.read_bytes() != raw:
         raise InputConflict("Source changed after validation, before output creation")
-    with output.open("xb") as stream:
-        stream.write(changed)
-        stream.flush()
-    if output.read_bytes() != changed:
-        raise OSError("Working copy differs after reopening")
-    observed = source.read_bytes()
+    opened_output = False
+    try:
+        with output.open("xb") as stream:
+            opened_output = True
+            stream.write(changed)
+            stream.flush()
+        if output.read_bytes() != changed:
+            raise OSError("Working copy differs after reopening")
+    except OSError as exc:
+        if opened_output:
+            raise WorkingCopyPublicationUncertain(output, str(exc)) from exc
+        raise
+    try:
+        observed = source.read_bytes()
+    except OSError as exc:
+        raise WorkingCopyPublicationUncertain(output, "Source recheck failed: " + str(exc)) from exc
     if observed != raw:
         # Do not treat a published output as a clean success when the base moved.
         # Preserve the new file; return a distinct partially-completed outcome.
@@ -149,6 +166,14 @@ def main(argv=None):
             "reconciliationRequired": True,
         }, ensure_ascii=False), file=sys.stderr)
         return 3
+    except WorkingCopyPublicationUncertain as exc:
+        print(json.dumps({
+            "error": type(exc).__name__, "message": str(exc),
+            "workingCopyPath": exc.output_path, "workingCopyMayExist": True,
+            "reconciliationRequired": True,
+            "effectStatus": "partial_or_unknown",
+        }, ensure_ascii=False), file=sys.stderr)
+        return 4
     except (InputConflict, OSError, UnicodeError, ValueError) as exc:
         print(json.dumps({"error": type(exc).__name__, "message": str(exc)},
                          ensure_ascii=False), file=sys.stderr)
