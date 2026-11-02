@@ -67,3 +67,29 @@ Draft #11の公開例はOPEN設計確認に用いる。未知入力への汎化�
 5. **#6/#10**：取得・権限・外部送出の実消費を検証。MMI G0-0未通過はMMI統合経路の資格だけ制限。
 
 この文書とfixtureは **計画と反証入力**。SHO公開schema、永続ID、第二Provenance SSOT、独自Host/Registry、コード実装、Meaning受理を新たに確定するものではない。
+
+
+## 2026-11-02 追補：RI-L0-02で「索引Link」と「表示上のクリック可能URL」を分ける
+
+他チャットの [SHO #7 RI-L0-02](https://github.com/hat47x/sho-composer/issues/7#issuecomment-6576529335)を実際の入力・スクリプトへ移した。追補fixture [RI-L0-02.md](./fixtures/RI-L0-02.md)は普通のMarkdown Link、角括弧autolink、生HTML anchor、裸URL、inline code内の疑似Linkを一つのリストに含む。
+
+この入力は「Link tokenが指す索引候補」と「同じMarkdownを特定のRenderer設定でHTML表示した結果に存在するanchor」の対象集合が違うことを実証する。
+
+| 条件 | 構文のLink token | 生成HTML中のanchorタグ | 対象集合の説明 |
+| --- | ---: | ---: | --- |
+| markdown-it-py 4.2.0 / CommonMark preset（raw HTML有効） | 2 | 3 | 普通のLinkと角括弧autolinkをParserが認識し、raw HTMLはinline HTMLとしてRendererが出力 |
+| markdown-it-py 4.2.0 / default preset（raw HTML無効） | 2 | 2 | 同じLink 2件。raw HTML anchorはescapeされる |
+| 裸URL/inline code | 0 | 0 | 今回のParser/設定ではbare URLは自動linkifyされず、codeは構文Linkにならない |
+
+**実行済みの限定的な証拠**：同一のRI-L0-01・RI-L0-02を用い、Python 3とmarkdown-it-py 4.2.0のCommonMark/default presetで3種類のunittestを手元実行し、全3件PASS（0.009秒）。[probe_research_index.py](./probe_research_index.py)に内容と実行方法を記した。テストは(1) L0-01のLink5件/URL4候補・親ListItem・定義参照と除外、(2) L0-02の2 Link vs 3/2 rendered anchor、(3) Pythonでのparse/render中にsocket接続を呼び出さないことをmockで検査する。これは**実行したローカルPythonの構文/出力差の観測**に限る。
+
+**未実行**：Node markdown-itの実対象版、SHO CLI/VS Code/Browser DOM、MMIのhtml=true表示経路、Browserがどのリンクへ実際に遷移できるか、PDF/DOCX、実ネットワーク通信監査、AIへの送出、Owner受理。unittestの通信パッチはPython parserがsocket.connectを直接試みないことの範囲に限り、実ブラウザやHostの外部通信隔離を証明しない。
+
+### 製品へ引き渡す成熟した判定方針
+
+1. L0の最初の対象は **Markdown Link token（参照型Linkと角括弧autolinkを含む）**として定義し、構文索引のcoverageを報告する。
+2. 生成HTMLで見えるanchor数・URLは、**Renderer profile／HTML許容／サニタイズ／ブラウザ表示**に相対的な別観測とする。Indexで見つからない対象を「文書に参照がない」や「AIが全論文を探索した」に読み替えない。
+3. Task-relative Research Slice（#8）とPlain Benchmark（#9）では、索引の**未対象部分**（raw HTML link、bare URL等）を明示する。Plain側が視認できるURLをIndex側が見落としたら、その不利も評価に数える。
+4. 外部リンクを列挙する操作、実際に取得する操作、AIへ送る操作、クリック遷移する操作の実作用を分ける。許可と到達性は#6/#10の既存Ownerで観測。
+
+この追補はDraft PR #12の研究fixtureとテストに限る。製品の正式Parser/安全契約/公開SchemaやL0の全URL列挙保証を採用したものではない。
