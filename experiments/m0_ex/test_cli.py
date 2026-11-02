@@ -1,0 +1,114 @@
+"""M0-EX experiment tests against independently fixed RI-L0-01 fixture."""
+import json
+from hashlib import sha256
+from pathlib import Path
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from experiments.m0_ex.cli import InputConflict, inspect, revise_to_new_file
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = ROOT / "plan/research/fixtures/RI-L0-01.md"
+
+class M0ExperimentTests(unittest.TestCase):
+    def setUp(self):
+        self.raw = FIXTURE.read_bytes()
+
+    def test_fixed_links_and_independent_occurrences(self):
+        result = inspect(self.raw)
+        self.assertEqual(result["linkOccurrenceCount"], 5)
+        self.assertEqual(len(result["distinctHrefCandidates"]), 4)
+        links = result["linkOccurrences"]
+        self.assertEqual([x["href"] for x in links], [
+            "https://example.org/a", "https://example.org/b",
+            "https://example.org/a", "https://example.org/c", "https://example.org/d"])
+        self.assertEqual([x["blockStartLine"] for x in links], [4, 5, 6, 9, 9])
+        self.assertEqual(links[1]["parentListItemStartLine"], 4)
+        self.assertEqual(links[0]["parentListItemStartLine"], 3)
+        self.assertEqual(links[2]["listItemStartLine"], 6)
+        self.assertFalse(result["coverage"]["allDocumentReferencesEnumerated"])
+        self.assertFalse(result["coverage"]["externalSourcesAcquired"])
+
+    def test_no_network_from_inspection(self):
+        def forbidden(*_args, **_kwargs):
+            raise AssertionError("network attempted by inspect")
+        with patch.object(socket.socket, "connect", forbidden):
+            inspect(self.raw, "commonmark")
+
+    def test_local_copy_revision_and_reopen(self):
+        previous = sha256(self.raw).hexdigest()
+        original_line = "  - [論文A](https://example.org/a) — 別の観点から再掲"
+        replacement = "  - [論文A](https://example.org/a) — 評価視点のメモ"
+        with TemporaryDirectory() as root:
+            src, dst = Path(root) / "fixed.md", Path(root) / "working.md"
+            src.write_bytes(self.raw)
+            record = revise_to_new_file(src, dst, previous, 6, original_line, replacement)
+            self.assertTrue(record["sourceLeftUnchanged"])
+            self.assertEqual(src.read_bytes(), self.raw)
+            self.assertIn(replacement.encode(), dst.read_bytes())
+            self.assertIn("— 重みの定義".encode(), dst.read_bytes())
+            self.assertEqual(inspect(dst.read_bytes())["linkOccurrenceCount"], 5)
+            self.assertNotEqual(record["workingCopySha256"], previous)
+
+    def test_reject_stale_input_even_when_link_count_unchanged(self):
+        previous = sha256(self.raw).hexdigest()
+        with TemporaryDirectory() as root:
+            src, dst = Path(root) / "doc.md", Path(root) / "working.md"
+            src.write_bytes(self.raw.replace(b"https://example.org/c", b"https://example.org/z"))
+            self.assertEqual(inspect(src.read_bytes())["linkOccurrenceCount"], 5)
+            with self.assertRaises(InputConflict):
+                revise_to_new_file(src, dst, previous, 6, "unused", "unused")
+            self.assertFalse(dst.exists())
+
+    def test_reject_wrong_selected_line(self):
+        with TemporaryDirectory() as root:
+            src, dst = Path(root) / "doc.md", Path(root) / "working.md"
+            src.write_bytes(self.raw)
+            with self.assertRaises(InputConflict):
+                revise_to_new_file(src, dst, sha256(self.raw).hexdigest(),
+                                   6, "同じURLの別位置", "new")
+            self.assertFalse(dst.exists())
+
+    def test_no_overwrite_output_or_source(self):
+        with TemporaryDirectory() as root:
+            src, dst = Path(root) / "doc.md", Path(root) / "working.md"
+            src.write_bytes(self.raw)
+            dst.write_text("protected", encoding="utf-8")
+            with self.assertRaises(FileExistsError):
+                revise_to_new_file(src, dst, sha256(self.raw).hexdigest(), 6,
+                    "  - [論文A](https://example.org/a) — 別の観点から再掲", "x")
+            self.assertEqual(dst.read_text(), "protected")
+            self.assertEqual(src.read_bytes(), self.raw)
+
+    def test_reference_definition_changes_href_without_inline_change(self):
+        changed = self.raw.replace(b"[paper-b]: https://example.org/b ",
+                                   b"[paper-b]: https://example.org/new-b ", 1)
+        before, after = inspect(self.raw), inspect(changed)
+        self.assertEqual(before["linkOccurrenceCount"], after["linkOccurrenceCount"])
+        self.assertEqual(before["linkOccurrences"][1]["blockStartLine"],
+                         after["linkOccurrences"][1]["blockStartLine"])
+        self.assertNotEqual(before["linkOccurrences"][1]["href"],
+                            after["linkOccurrences"][1]["href"])
+
+    def test_parent_changed_with_same_hrefs(self):
+        changed = self.raw.replace("    - [補足B]".encode(), "  - [補足B]".encode(), 1)
+        before, after = inspect(self.raw), inspect(changed)
+        self.assertEqual([v["href"] for v in before["linkOccurrences"]],
+                         [v["href"] for v in after["linkOccurrences"]])
+        self.assertEqual(before["linkOccurrences"][1]["parentListItemStartLine"], 4)
+        self.assertEqual(after["linkOccurrences"][1]["parentListItemStartLine"], 3)
+
+    def test_cli_subprocess_inspect(self):
+        cmd = [sys.executable, "-m", "experiments.m0_ex.cli", "inspect",
+               "--input", str(FIXTURE)]
+        result = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=True)
+        value = json.loads(result.stdout)
+        self.assertEqual(value["linkOccurrenceCount"], 5)
+        self.assertEqual(value["parserPreset"], "commonmark")
+
+if __name__ == "__main__":
+    unittest.main()
