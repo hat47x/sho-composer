@@ -16,22 +16,40 @@ class InputConflict(ValueError):
 def inspect(raw: bytes, preset: str = "commonmark") -> dict:
     if preset not in {"commonmark", "default"}:
         raise ValueError("Unsupported parser preset")
-    parents, links = [], []
+    parents, links, headings = [], [], []
+    next_heading_level = None
     for token in MarkdownIt(preset).parse(raw.decode("utf-8")):
-        if token.type == "list_item_open":
+        if token.type == "heading_open":
+            next_heading_level = int(token.tag[1:])
+        elif token.type == "list_item_open":
             parents.append(token.map[0] + 1)
         elif token.type == "list_item_close":
             parents.pop()
         elif token.type == "inline":
-            for child in token.children or []:
-                if child.type == "link_open":
-                    links.append({
-                        "ordinal": len(links) + 1,
-                        "href": child.attrGet("href"),
-                        "blockStartLine": token.map[0] + 1 if token.map else None,
-                        "listItemStartLine": parents[-1] if parents else None,
-                        "parentListItemStartLine": parents[-2] if len(parents) > 1 else None,
-                    })
+            if next_heading_level is not None:
+                headings = [(level, title) for level, title in headings
+                            if level < next_heading_level]
+                headings.append((next_heading_level, token.content))
+                next_heading_level = None
+            children = token.children or []
+            for i, child in enumerate(children):
+                if child.type != "link_open":
+                    continue
+                label_parts = []
+                for part in children[i + 1:]:
+                    if part.type == "link_close":
+                        break
+                    if part.type in {"text", "code_inline", "image"}:
+                        label_parts.append(part.content)
+                links.append({
+                    "ordinal": len(links) + 1,
+                    "label": "".join(label_parts),
+                    "href": child.attrGet("href"),
+                    "headingPath": [title for _, title in headings],
+                    "blockStartLine": token.map[0] + 1 if token.map else None,
+                    "listItemStartLine": parents[-1] if parents else None,
+                    "parentListItemStartLine": parents[-2] if len(parents) > 1 else None,
+                })
     return {
         "sourceSha256": sha256(raw).hexdigest(),
         "sourceByteLength": len(raw),
