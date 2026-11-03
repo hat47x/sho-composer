@@ -152,3 +152,16 @@ implied by this exploratory Python status contract.
 - If another writer changes the source A→B→A between the two reads, the current digest-only spike reports local success despite an intervening write. This proves the reread/digest protocol is **not** a history-based concurrency fence. The test deliberately expects that limitation; it does not implement an ABA fix.
 
 Local Python 3.13.5 / markdown-it-py 4.2.0 verification: **17/17 PASS**, current test_cli.py Git blob 3f88881c0cb7f192253467f46e28b2e96e228304. External CI and real SHO product tests remain NOT RUN. Product owner must choose an existing versioned store/fence or express unknown when claiming no intervening change; do not introduce a new mandatory Host, Registry or second ledger by default.
+
+
+## 2026-11-03 authoring source byte fidelity (TEI Source Fidelity handoff)
+
+The [source-fidelity handoff matrix](./M0_SOURCE_FIDELITY_HANDOFF_2026-11-03.md) cross-references the TEI Source Fidelity design merged in PR #2674, and adds three independent M0 test-only examples in test_cli.py:
+
+1. A BOM + mixed CRLF/LF + HTML comment + tilde-fenced Graphviz + duplicate URL + trailing tab + no-final-newline source; one authored memo is changed and the resulting bytes must equal exactly one intended source-fragment substitution. All other bytes and the original file remain unchanged.
+2. CRLF and LF versions have equivalent parsed link occurrences but different source digests; index value equivalence is not source-byte equivalence or permission to reserialize the document.
+3. The spike's explicit revise-line working-copy operation creates a **new file even when replacement text is equal**. This is deliberately distinguished from a future SHO product no-op Save, which must avoid an unnecessary write (TEI SF-L1): the spike does not implement or verify product Save.
+
+Local **targeted reproduction of these 3 new cases: 3/3 PASS** (Python 3.13.5, markdown-it-py 4.2.0), with the CLI module reconstructed byte-identically and verified against Git blob SHA 64c33b852b3afc41fda9c4a29fb3368eaea74c4e. The prior **17/17** applies only to the previous branch state. **The updated full 20-test suite and CI are NOT RUN**; do not combine separate observations into a single full-suite claim.
+
+Node/SHO Editor actual Save/Reopen, zero-write no-op Save, precise inline byte spans, formatter isolation, full source preservation under document transforms, durable publication/recovery, and source version fencing remain separate product acceptance gates. No new universal lossless AST, Source registry or Document store is established.
