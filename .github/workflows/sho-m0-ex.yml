@@ -44,6 +44,13 @@ jobs:
         run: |
           python -m unittest discover -s plan/research -p 'probe_*.py' -v
           python -m unittest discover -s experiments/m0_ex -p 'test_*.py' -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install MMI-compatible Node parser (test only)
+        run: npm install --prefix experiments/m0_ex --no-save --no-package-lock --ignore-scripts markdown-it@14.3.3
+      - name: Check Node markdown-it grammar and renderer parity
+        run: node experiments/m0_ex/probe_node_markdown_it.cjs
       - name: Print scope
         run: |
-          echo "Test-only Python; not SHO product, Node, VS Code, file-system atomicity, AI, or Owner acceptance."
+          echo "Independent Python+Node parser probes only; not SHO or MMI product, GUI, file-system atomicity, AI, or Owner acceptance."
