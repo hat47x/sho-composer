@@ -320,5 +320,62 @@ class M0ExperimentTests(unittest.TestCase):
             # The observed result is a bounded snapshot consistency claim,
             # not a proof that the source has never changed.
 
+    def test_mixed_newlines_bom_and_opaque_content_survive_scoped_edit(self):
+        # TEI source-fidelity SF-04 / SHO authored-Markdown boundary:
+        # parsing a document is not permission to serialize it from tokens.
+        source_bytes = (
+            b"\xef\xbb\xbf" + "# 文献一覧\r\n".encode("utf-8")
+            + b"<!-- preserve author's opaque note -->\n"
+            + "- [論文A](https://example.org/a) — 最初のメモ \t\r\n".encode("utf-8")
+            + b"~~~graphviz\r\n"
+            + b"digraph G { a -> b }\n"
+            + b"~~~\r\n"
+            + "- [論文A](https://example.org/a) — 別の掲載箇所\n".encode("utf-8")
+            + b"tail-without-final-newline"
+        )
+        old = "- [論文A](https://example.org/a) — 最初のメモ \t"
+        new = "- [論文A](https://example.org/a) — 変更後のメモ \t"
+        self.assertEqual(source_bytes.count(old.encode("utf-8")), 1)
+        expected_bytes = source_bytes.replace(old.encode("utf-8"), new.encode("utf-8"), 1)
+        with TemporaryDirectory() as root:
+            src, dst = Path(root) / "authored.md", Path(root) / "working.md"
+            src.write_bytes(source_bytes)
+            result = revise_to_new_file(src, dst, sha256(source_bytes).hexdigest(),
+                                        3, old, new)
+            self.assertEqual(src.read_bytes(), source_bytes)
+            self.assertEqual(dst.read_bytes(), expected_bytes)
+            self.assertEqual(result["workingCopySha256"], sha256(expected_bytes).hexdigest())
+            self.assertTrue(dst.read_bytes().startswith(b"\xef\xbb\xbf"))
+            self.assertTrue(dst.read_bytes().endswith(b"tail-without-final-newline"))
+            self.assertIn(b"<!-- preserve author's opaque note -->", dst.read_bytes())
+            self.assertIn(b"digraph G { a -> b }", dst.read_bytes())
+            # Only the intended bytes differ, even though a transient AST
+            # may normalize line endings during parsing.
+
+    def test_equivalent_index_projection_does_not_mean_equal_authoring_bytes(self):
+        # Two authoring sources can parse into the same link projection while
+        # preserving distinct CRLF vs LF forms is still mandatory at Save.
+        crlf = b"# Index\r\n- [A](https://example.org/a)\r\n"
+        lf = b"# Index\n- [A](https://example.org/a)\n"
+        before, after = inspect(crlf), inspect(lf)
+        self.assertEqual(before["linkOccurrences"], after["linkOccurrences"])
+        self.assertNotEqual(before["sourceSha256"], after["sourceSha256"])
+        self.assertNotEqual(crlf, lf)
+
+    def test_explicit_working_copy_is_not_a_product_no_op_save(self):
+        # The experimental operation explicitly creates a NEW working copy.
+        # It is not a product Save API; SF-L1 zero-write no-op remains NOT RUN.
+        source_bytes = b"# unchanged\n- [A](https://example.org/a)\n"
+        line = "- [A](https://example.org/a)"
+        with TemporaryDirectory() as root:
+            src, dst = Path(root) / "source.md", Path(root) / "explicit-copy.md"
+            src.write_bytes(source_bytes)
+            result = revise_to_new_file(src, dst, sha256(source_bytes).hexdigest(),
+                                        2, line, line)
+            self.assertTrue(dst.exists())
+            self.assertEqual(dst.read_bytes(), source_bytes)
+            self.assertEqual(src.read_bytes(), source_bytes)
+            self.assertEqual(result["sourceSha256"], result["workingCopySha256"])
+
 if __name__ == "__main__":
     unittest.main()
