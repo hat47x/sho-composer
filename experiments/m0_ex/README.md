@@ -165,3 +165,10 @@ The [source-fidelity handoff matrix](./M0_SOURCE_FIDELITY_HANDOFF_2026-11-03.md)
 Local **targeted reproduction of these 3 new cases: 3/3 PASS** (Python 3.13.5, markdown-it-py 4.2.0), with the CLI module reconstructed byte-identically and verified against Git blob SHA 64c33b852b3afc41fda9c4a29fb3368eaea74c4e. The prior **17/17** applies only to the previous branch state. **The updated full 20-test suite and CI are NOT RUN**; do not combine separate observations into a single full-suite claim.
 
 Node/SHO Editor actual Save/Reopen, zero-write no-op Save, precise inline byte spans, formatter isolation, full source preservation under document transforms, durable publication/recovery, and source version fencing remain separate product acceptance gates. No new universal lossless AST, Source registry or Document store is established.
+
+
+## 2026-11-03 GitHub Actions observation supersedes older NOT RUN statements for this test-only branch
+
+The historical sections above accurately describe earlier local-only observations (10, 13, 15, 17 cases and targeted 3/3). A [new GitHub Actions job #41633815416](https://github.com/hat47x/sho-composer/actions/runs/41633815416) ran at commit b119a99f05dc12ebcf29af733cddbe2f858e77b3 and **passed 10/10 independent Python parser probes, all 20/20 M0 Python CLI tests, and 8/8 independent Node markdown-it 14.3.3 assertions**. Thus, **the previously unrun full 20-test suite is now CI-executed** for that commit; do not keep describing those 20 tests as unexecuted without that historical qualification. See [version-pinned evidence and gate table](./CI_CROSS_PARSER_EVIDENCE_2026-11-03.md).
+
+The Node probe uses the same markdown-it package version as the observed MMI npm lockfile, but does not call the MMI extension or its exact parser plugins. This is **not** a SHO product-acceptance run, MMI G0-0, VS Code/Browser DOM/SourceWriter/AI integration, durable save/recovery, or Owner meaning acceptance. The branch is a stacked **Draft, unmerged**.
