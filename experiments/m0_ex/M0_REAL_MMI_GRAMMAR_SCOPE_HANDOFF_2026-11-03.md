@@ -26,14 +26,14 @@ MMI mainの `03_Implement/src/application/deliveryAudit.ts` では `auditDeliver
 
 [MMI Draft PR #760](https://github.com/hat47x/markdown-matrix-injector/pull/760)の**新規T15**：`03_Implement/test/deliveryAuditResearchIndexGrammarBoundary.test.ts`。製品Application `auditDeliveryReferences` を上記の共通Markdown実ファイルに呼び、結果と独立 `MarkdownIt('commonmark')` Link tokenを同じSourceから取得する。合成XLSXは実バイトで作成し、raw Markdownと物理Sourceは変更せず、構文だけを書き換えた二段を観測する。
 
-**2026-11-03更新時点の状態：MMI PR #760のT15実コードをcommit `841d0b51d100fe3ed3443752d8f2cc0392408b91` に追加。GitHub CI [#41641663685](https://github.com/hat47x/markdown-matrix-injector/actions/runs/41641663685) は作成後**queuedでありPASS未確認**。**製品MMIの実動作を観測したとはこの時点では主張しない**。T15には別Python/Node test-onlyで得た結果の自己流用ではない、MMI実Applicationへの接続がある。
+**2026-11-03実測で更新**：MMI PR #760のT15実コードはcommit `841d0b51d100fe3ed3443752d8f2cc0392408b91`。GitHub CI [#41641663685](https://github.com/hat47x/markdown-matrix-injector/actions/runs/41641663685)で **Ubuntu製品／Windows製品／researchすべてSUCCESS**。Ubuntu製品Jobの実ログには `ok 361 - T15: Markdown research links are not whole-file Excel MMI embeds` と明記。Ubuntu製品は **1343 tests / 1341 pass / 0 fail / 2 skip**、Windows製品は **1343 tests / 1339 pass / 0 fail / 4 skip**。これは上記合成1文書について**実MMI ApplicationのExcel Embed解釈**と**同一原文への独立markdown-it通常Link解釈**が想定通り別集合を返した限定証拠であり、実SHO Reader/Editor、SHO-MMI実結合、実Previewや原典取得は未実施。PRはDraft／未マージ。
 
 ## 製品G1を二つに分けて合格範囲を誤認しない
 
 | ゲート | 何を実消費するか | 状態 |
 | --- | --- | --- |
 | **G0**：独立構文期待との一致 | 固定RI-L0-01/02を外部PythonとNode markdown-itで解析 | SHO GitHub CI 30 Python + 8 Node 全PASS |
-| **G1-MMI**：既存MMI固有参照の実入口 | 実 `auditDeliveryReferences` がディスクMarkdownからExcel埋込のみを抽出し、通常Linkを混同しない | T15追加・CI結果は後続確認（既存T13は別観測） |
+| **G1-MMI**：既存MMI固有参照の実入口 | 実 `auditDeliveryReferences` がディスクMarkdownからExcel埋込のみを抽出し、通常Linkを混同しない | **MMI PR #760の実Application+CI T15に限定して確認済み**（Ubuntu/Windows製品Job SUCCESS、PR未merge） |
 | **G1-SHO**：SHOの実Research Index Reader | 実際のSHO Editor/CLIが消費したbyteとParser+Plugin設定でResearch Linkを解析 | **未実装／NOT RUN** |
 | **G2**：SHO Writer/保存再開 | 実SHOのno-op Save、局所byte-span Patch、未知syntax・改行/BOM保持、閉じる→開く | **NOT RUN** |
 | **G3/G4**：Storage競合・Renderer/AI Consumer | 実Storage fence・ABA・部分effect、UI表示と外部送出の実Source | **NOT RUN** |
@@ -42,7 +42,7 @@ MMI mainの `03_Implement/src/application/deliveryAudit.ts` では `auditDeliver
 
 ## 開発順序・影響するOwner
 
-1. **MMI #658 / PR #760**：T15実CIの製品Job/実logを確認し、成功ならG1-MMIのこの限定入出力についてのみ「実観測済み」に移す。T6のHTMLコメント/例示除外は別Draft #755、T13の未保存Buffer/旧Report資格は同#760既存テスト。PRを無断mergeしない。
+1. **MMI #658 / PR #760**：T15実CIの製品Job/実ログを確認済み。G1-MMIの**この限定的な実Application入出力のみ**「実観測済み」とする。T6のHTMLコメント/例示除外は別Draft #755、T13の未保存Buffer/旧Report資格は同#760既存テスト。PRを無断mergeしない。
 2. **SHO #7/#3**：実SHO Parser/Reader/Editorの文法・Source/Linkを独立期待で検証し、通常LinkとMMI埋め込みを別Roleで扱う。MMI側のExcel-only監査を新しいSHO Research Link Parserとして使い回さない。
 3. **SHO #4/#2**：元Markdown Sourceを正本として保持し、通常Save/Explicit Copy/Reviewが異なる状態であることを実保存時に確かめる。分析用ASTで元Sourceを再生成しない。
 4. **SHO #8/#9/#10**：目的相対Slice、出典取得、異なるCoverage母集団、外部AI Tool呼出しの実効果、情報等価Plain対照を別評価。
