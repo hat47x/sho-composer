@@ -111,6 +111,10 @@ function inspectRaw(raw, { requestedPath = null, maxBytes = MAX_SOURCE_BYTES } =
     status: 'indexed',
     source: {
       requestedPath,
+      encoding: 'utf-8',
+      utf8DecodeMode: 'strict',
+      utf8BomPresent: raw.length >= 3 && raw[0] === 0xef &&
+        raw[1] === 0xbb && raw[2] === 0xbf,
       sha256: crypto.createHash('sha256').update(raw).digest('hex'),
       byteLength: raw.length,
       revision: 'unknown'
@@ -130,6 +134,7 @@ function inspectRaw(raw, { requestedPath = null, maxBytes = MAX_SOURCE_BYTES } =
     coverage: {
       parsedMarkdownLinkTokens: true,
       allDocumentReferencesEnumerated: false,
+      unresolvedReferenceCandidatesEvaluated: false,
       renderedAnchorsObserved: false,
       externalSourcesAcquired: false,
       sourceWriterInvoked: false

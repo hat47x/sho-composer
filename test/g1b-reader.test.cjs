@@ -105,6 +105,21 @@ test('zero scoped links is a successful empty result, not a global none claim', 
   assert.equal(result.coverage.allDocumentReferencesEnumerated, false);
 });
 
+test('raw UTF-8 BOM presence is recorded without normalizing source bytes', () => {
+  const raw = utf8('# 資料\r\n- [リンク](https://example.org/a)\r\n');
+  const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), raw]);
+  const plain = inspectRaw(raw);
+  const marked = inspectRaw(bom);
+  assert.equal(plain.source.encoding, 'utf-8');
+  assert.equal(marked.source.utf8DecodeMode, 'strict');
+  assert.equal(plain.source.utf8BomPresent, false);
+  assert.equal(marked.source.utf8BomPresent, true);
+  assert.equal(marked.source.byteLength, plain.source.byteLength + 3);
+  assert.notEqual(marked.source.sha256, plain.source.sha256);
+  assert.deepEqual(marked.linkOccurrences, plain.linkOccurrences);
+  assert.equal(marked.coverage.unresolvedReferenceCandidatesEvaluated, false);
+});
+
 test('invalid UTF-8 is rejected before parsing', () => {
   assert.throws(() => inspectRaw(Buffer.from([0xff, 0xfe])), { code: 'invalid-utf8' });
 });
@@ -131,6 +146,24 @@ test('CLI consumes real disk bytes and does not rewrite the input', () => {
     assert.deepEqual(fs.readFileSync(file), first);
     assert.equal(fs.statSync(file).mtimeMs, before.mtimeMs);
     assert.equal(index.coverage.sourceWriterInvoked, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('CLI rejects oversized file before whole-file read and preserves source', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-g1b-large-'));
+  const file = path.join(tmp, 'oversized.md');
+  const bytes = Buffer.alloc(MAX_SOURCE_BYTES + 1, 0x61);
+  try {
+    fs.writeFileSync(file, bytes);
+    const result = spawnSync(process.execPath, [
+      path.resolve(__dirname, '../bin/sho-inspect.cjs'), 'inspect', file
+    ], { encoding: 'utf8', timeout: 10_000 });
+    assert.equal(result.status, 2);
+    assert.equal(JSON.parse(result.stderr).error, 'input-too-large');
+    assert.equal(result.stdout, '');
+    assert.deepEqual(fs.readFileSync(file), bytes);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
