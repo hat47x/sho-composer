@@ -1,0 +1,17 @@
+{
+  "name": "sho-g1b-reader-candidate",
+  "version": "0.0.0-g1b",
+  "private": true,
+  "description": "Read-only Markdown Research Index candidate",
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test test/g1b-reader.test.cjs",
+    "inspect": "node bin/sho-inspect.cjs inspect"
+  },
+  "dependencies": {
+    "markdown-it": "14.3.3"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

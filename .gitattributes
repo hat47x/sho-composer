@@ -1,0 +1,3 @@
+# Synthetic test fixtures only; do not normalize authored Markdown.
+plan/research/fixtures/*.md text eol=lf
+plan/research/fixtures/*.json text eol=lf
