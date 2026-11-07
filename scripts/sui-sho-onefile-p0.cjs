@@ -65,7 +65,9 @@ function main(rawSui) {
   const suiRoot = fs.realpathSync(execute('git',
     ['rev-parse', '--show-toplevel'], sui).trim());
   const canonicalFrontend = fs.realpathSync(path.join(suiRoot, '03_Implement', 'frontend'));
-  if (sui !== canonicalFrontend) {
+  // path.relative handles Windows case-insensitive path spellings; raw string
+  // equality can reject one real directory with differing Git/Node casing.
+  if (path.relative(canonicalFrontend, sui) !== '') {
     throw new Error('SUI frontend path does not match the checked-out repository layout');
   }
   const suiHead = headAndClean(suiRoot);
