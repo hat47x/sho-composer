@@ -178,3 +178,45 @@ test('missing file is distinct from zero-link document', () => {
   assert.equal(JSON.parse(result.stderr).error, 'not-found');
   assert.equal(result.stdout, '');
 });
+
+
+// SHO-SUI-P0-CONSUMER-V1 (SUI #3397 exact Producer bytes; no shared runtime).
+// Expected digest was independently pinned before using SHO's parser output.
+test('SUI P0 Markdown bytes are read unchanged, with honest limited reference coverage', () => {
+  const raw = fs.readFileSync(path.join(__dirname, 'fixtures/sui-to-sho-p0.md'));
+  const expectSha = '7fd6fde2fbc4d9beaf9de14e8b8f4f5d70003cd2129f1502cdd7c73f50c171cd';
+  assert.equal(raw.length, 354);
+  assert.equal(crypto.createHash('sha256').update(raw).digest('hex'), expectSha);
+  const index = inspectRaw(raw, { requestedPath: 'synthetic:SUI-P0' });
+  assert.equal(index.status, 'indexed');
+  assert.equal(index.source.sha256, expectSha);
+  assert.equal(index.source.byteLength, raw.length);
+  assert.equal(index.source.revision, 'unknown');
+  assert.equal(index.source.utf8BomPresent, false);
+  assert.equal(index.parser.exactVersion, '14.3.3');
+  assert.equal(index.linkOccurrenceCount, 0);
+  assert.deepEqual(index.linkOccurrences, []);
+  assert.deepEqual(index.distinctHrefCandidates, []);
+  // A zero-link result is neither Source absence nor an exhaustive document scan.
+  assert.equal(index.coverage.parsedMarkdownLinkTokens, true);
+  assert.equal(index.coverage.allDocumentReferencesEnumerated, false);
+  assert.equal(index.coverage.unresolvedReferenceCandidatesEvaluated, false);
+  assert.equal(index.coverage.externalSourcesAcquired, false);
+  assert.equal(index.coverage.sourceWriterInvoked, false);
+  assert.equal(raw.includes(Buffer.from('hidden:original-A')), false);
+  assert.equal(raw.includes(Buffer.from('secret island A')), false);
+});
+
+test('SUI P0 positive control: without literal escaping the same link is indexed', () => {
+  const raw = fs.readFileSync(path.join(__dirname, 'fixtures/sui-to-sho-p0.md'));
+  const escaped = String.raw`> \[出典らしい記述\]\(https://example\.invalid/ref\)`;
+  const unescaped = '> [出典らしい記述](https://example.invalid/ref)';
+  const original = raw.toString('utf8');
+  assert.equal(original.includes(escaped), true);
+  const changed = original.replace(escaped, unescaped);
+  assert.notEqual(changed, original);
+  const index = inspectRaw(Buffer.from(changed, 'utf8'));
+  assert.equal(index.linkOccurrenceCount, 1);
+  assert.equal(index.linkOccurrences[0].href, 'https://example.invalid/ref');
+  assert.equal(index.coverage.externalSourcesAcquired, false);
+});
