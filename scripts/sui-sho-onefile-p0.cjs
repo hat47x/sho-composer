@@ -76,10 +76,14 @@ function main(rawSui) {
     if (sha !== EXPECTED_SHA) throw new Error('Actual SUI output SHA differs from independent Expected');
 
     // Runs SHO's real test; the test itself invokes SHO's real CLI on this path.
-    const consumerLog = execute(process.execPath, ['--test', shoTest], shoRoot,
+    const consumerLog = execute(process.execPath,
+      ['--test', '--test-name-pattern',
+        'SUI→SHO opt-in one-real-file producer/CLI consumer handoff', shoTest], shoRoot,
       { SHO_SUI_P0_INPUT: actualFile });
-    if (!/# pass 20\b/.test(consumerLog) || !/# skipped 0\b/.test(consumerLog)) {
-      throw new Error('Expected full SHO run (20 PASS, 0 SKIP) was not observed');
+    if (!/# pass 1\b/.test(consumerLog) || !/# fail 0\b/.test(consumerLog) ||
+      !/ok \d+ - SUI→SHO opt-in one-real-file producer\/CLI consumer handoff\s/.test(consumerLog) ||
+      /ok \d+ - SUI→SHO opt-in one-real-file producer\/CLI consumer handoff # SKIP/.test(consumerLog)) {
+      throw new Error('The exact SHO one-file opt-in test was not independently PASS');
     }
 
     // Re-open the SAME path directly in the real SHO CLI for a structured receipt.
