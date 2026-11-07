@@ -101,9 +101,10 @@ function main(rawSui) {
       actualInputPath: actualFile, inputBytes: before.length, inputSha256: sha,
       parser: parsed.parser.exactVersion, parserScopedMarkdownLinks: parsed.linkOccurrenceCount,
       allDocumentReferencesEnumerated: false, originalSourcesRead: false,
-      actualConsumerRead: true, writerInvoked: false, externalDisclosure: false,
+      actualConsumerRead: true, shoWriterInvoked: false, externalDisclosure: false,
       originalSuiSourceOrGraphVerified: false, seiDecisionAccepted: false,
-      fileDeletedAfterTrial: true,
+      sourceRevision: 'unknown', currentHostGrantVerified: false,
+      timeOfCheckToUseLockVerified: false, fileDeletedAfterTrial: true,
     };
     process.stdout.write(JSON.stringify(receipt, null, 2) + '\n');
   } finally {
