@@ -256,3 +256,20 @@ test('SUI→SHO opt-in one-real-file producer/CLI consumer handoff', {
   assert.deepEqual(fs.readFileSync(filename), actual);
   assert.equal(fs.statSync(filename).mtimeMs, before.mtimeMs);
 });
+
+
+test('one-file local runner is opt-in and syntactically valid', () => {
+  const helper = path.resolve(__dirname, '../scripts/sui-sho-onefile-p0.cjs');
+  const check = spawnSync(process.execPath, ['--check', helper], {
+    encoding: 'utf8', timeout: 10_000,
+  });
+  assert.equal(check.status, 0, check.stderr);
+  for (const args of [[], ['--sui-frontend', 'relative-not-absolute']]) {
+    const denied = spawnSync(process.execPath, [helper, ...args], {
+      encoding: 'utf8', timeout: 10_000,
+    });
+    assert.equal(denied.status, 2, denied.stderr);
+    assert.match(denied.stderr, /Usage: node scripts\/sui-sho-onefile-p0\.cjs/);
+    assert.equal(denied.stdout, '');
+  }
+});
