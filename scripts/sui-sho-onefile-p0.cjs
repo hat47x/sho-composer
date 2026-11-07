@@ -11,6 +11,9 @@ const { spawnSync } = require('node:child_process');
 
 const EXPECTED_SHA = '7fd6fde2fbc4d9beaf9de14e8b8f4f5d70003cd2129f1502cdd7c73f50c171cd';
 const EXPECTED_SIZE = 354;
+// This P0 interop trial is reviewed against one concrete SUI Producer snapshot.
+// A Git checkout at an arbitrary absolute path is not provenance by itself.
+const EXPECTED_SUI_HEAD = '0bc63b944c6f18e0fc8693bd05092ad031997c11';
 const shoRoot = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
 if (args.length !== 2 || args[0] !== '--sui-frontend' || !path.isAbsolute(args[1])) {
@@ -56,7 +59,19 @@ function main(rawSui) {
   const shoTest = path.join(shoRoot, 'test', 'g1b-reader.test.cjs');
   const shoCli = path.join(shoRoot, 'bin', 'sho-inspect.cjs');
   if (!fs.existsSync(shoTest) || !fs.existsSync(shoCli)) throw new Error('SHO Reader/CLI is not installed');
-  const suiHead = headAndClean(sui);
+  // git status from the frontend subdirectory misses tracked changes elsewhere
+  // in the SUI repo. Verify the real checkout root, the expected layout, and
+  // the independently pinned Producer commit BEFORE any Producer is executed.
+  const suiRoot = fs.realpathSync(execute('git',
+    ['rev-parse', '--show-toplevel'], sui).trim());
+  const canonicalFrontend = fs.realpathSync(path.join(suiRoot, '03_Implement', 'frontend'));
+  if (sui !== canonicalFrontend) {
+    throw new Error('SUI frontend path does not match the checked-out repository layout');
+  }
+  const suiHead = headAndClean(suiRoot);
+  if (suiHead !== EXPECTED_SUI_HEAD) {
+    throw new Error('SUI Producer HEAD is not the independently pinned P0 commit');
+  }
   const shoHead = headAndClean(shoRoot);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sui-sho-p0-'));
