@@ -66,10 +66,10 @@ cd '<SHO_CHECKOUT>'
 node scripts/sui-sho-onefile-p0.cjs --sui-frontend '<ABSOLUTE_SUI_CHECKOUT>/03_Implement/frontend'
 ```
 
-試験用RunnerはSUI既存Vitestの合成Markdown生成テストを実環境変数付きで実行し、**新規のPrivate一時ファイル354バイト**を作る。SUI/SHO双方の実Git HEADとtracked Worktree cleanを確認、独立Expected SHAと実バイトを照合後、SHOの既存Node test suiteを**同一入力Path指定で実行**（正常なら20 PASS／0 SKIP）。さらに実`bin/sho-inspect.cjs`を同じPathで起動して、実ParserのSHA/byteLength/revision/Link count/coverageとファイル不変を再確認する。
+試験用RunnerはSUI既存Vitestの合成Markdown生成テストを実環境変数付きで実行し、**新規のPrivate一時ファイル354バイト**を作る。SUI/SHO双方の実Git HEADとtracked Worktree cleanを確認、独立Expected SHAと実バイトを照合後、SHOの既存Node test suiteを**同一入力Path指定で実行**（**対象のopt-inケースを名前指定して1 PASS、対象ケースは非Skip**。通常CIの他のReaderテスト数とは分母を分ける）。さらに実`bin/sho-inspect.cjs`を同じPathで起動して、実ParserのSHA/byteLength/revision/Link count/coverageとファイル不変を再確認する。
 
 成功時のみ**JSONの限定Receipt**を標準出力し、生成した一時ファイルは成功・失敗とも消去する。引数省略/相対Pathでは実行しない。SUIのVitest依存がない場合も失敗とし、存在しない証拠や静的Fixtureの内容で補わない。
 
 **受領のClaim上限**：これはローカルの合成**一ファイル実Read**を検証するための試験で、SUI本番UI/外部APIの保存・ネットワーク転送やSHO Writer、Original Source、OKF/SEI Meaning受理ではない。Receiptは `originalSourcesRead=false`、`sourceRevision=unknown`、`currentHostGrantVerified=false`、`seiDecisionAccepted=false`を保持する。元SUIの公開Projectionが非単射なので、Card.source・Island/Edge・Holdは復元不能のまま。`actualInputPath`は実行中の一時ファイルの**歴史的観測位置**で、終了後の永続Fileではない。
 
-**CIの証拠階層**：SHO PR #21の通常CIではSUI Checkoutの絶対Pathを与えないため、Runnerの構文/引数ガードと既存SHO固定Fixtureのみ走り、One-file本体は依然**NOT RUN**。ローカル実試験での20/20と両HEAD/Raw Receiptが揃って初めて限定PASS。外部Harnessへの再配布権限やOS/Host隔離は独立の試験とする。
+**CIの証拠階層**：SHO PR #21の通常CIではSUI Checkoutの絶対Pathを与えないため、Runnerの構文/引数ガードと既存SHO固定Fixtureのみ走り、One-file本体は依然**NOT RUN**。ローカル実試験での**対象の実CLIケース1/1 PASS・非Skip**と両HEAD/Raw Receiptが揃って初めて限定PASS。外部Harnessへの再配布権限やOS/Host隔離は独立の試験とする。
