@@ -220,3 +220,39 @@ test('SUI P0 positive control: without literal escaping the same link is indexed
   assert.equal(index.linkOccurrences[0].href, 'https://example.invalid/ref');
   assert.equal(index.coverage.externalSourcesAcquired, false);
 });
+
+
+// Explicit two-repository *local* probe. The SUI Producer must first write
+// exactly this one file via SUI_SHO_P0_OUTPUT. No copying fixtures, network,
+// hidden data, or test-only SHO parser is involved. No env means NOT RUN.
+test('SUI→SHO opt-in one-real-file producer/CLI consumer handoff', {
+  skip: !process.env.SHO_SUI_P0_INPUT,
+}, () => {
+  const filename = process.env.SHO_SUI_P0_INPUT;
+  assert.equal(path.isAbsolute(filename), true, 'an explicit absolute path is required');
+  const metadata = fs.statSync(filename);
+  assert.equal(metadata.isFile(), true, 'only a regular synthetic file is allowed');
+  assert.equal(metadata.size, 354, 'do not accept an unbounded or transformed payload');
+  const expectedSha = '7fd6fde2fbc4d9beaf9de14e8b8f4f5d70003cd2129f1502cdd7c73f50c171cd';
+  const actual = fs.readFileSync(filename);
+  assert.equal(crypto.createHash('sha256').update(actual).digest('hex'), expectedSha);
+  const before = fs.statSync(filename);
+  const child = spawnSync(process.execPath, [
+    path.resolve(__dirname, '../bin/sho-inspect.cjs'), 'inspect', filename
+  ], { encoding: 'utf8', timeout: 10_000 });
+  assert.equal(child.error, undefined, String(child.error));
+  assert.equal(child.status, 0, child.stderr);
+  const index = JSON.parse(child.stdout);
+  assert.equal(index.source.requestedPath, path.resolve(filename));
+  assert.equal(index.source.byteLength, 354);
+  assert.equal(index.source.sha256, expectedSha);
+  assert.equal(index.source.revision, 'unknown');
+  assert.equal(index.parser.exactVersion, '14.3.3');
+  assert.equal(index.linkOccurrenceCount, 0);
+  assert.equal(index.coverage.allDocumentReferencesEnumerated, false);
+  assert.equal(index.coverage.unresolvedReferenceCandidatesEvaluated, false);
+  assert.equal(index.coverage.externalSourcesAcquired, false);
+  assert.equal(index.coverage.sourceWriterInvoked, false);
+  assert.deepEqual(fs.readFileSync(filename), actual);
+  assert.equal(fs.statSync(filename).mtimeMs, before.mtimeMs);
+});
