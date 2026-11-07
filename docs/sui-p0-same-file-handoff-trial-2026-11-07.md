@@ -73,3 +73,17 @@ node scripts/sui-sho-onefile-p0.cjs --sui-frontend '<ABSOLUTE_SUI_CHECKOUT>/03_I
 **受領のClaim上限**：これはローカルの合成**一ファイル実Read**を検証するための試験で、SUI本番UI/外部APIの保存・ネットワーク転送やSHO Writer、Original Source、OKF/SEI Meaning受理ではない。Receiptは `originalSourcesRead=false`、`sourceRevision=unknown`、`currentHostGrantVerified=false`、`seiDecisionAccepted=false`を保持する。元SUIの公開Projectionが非単射なので、Card.source・Island/Edge・Holdは復元不能のまま。`actualInputPath`は実行中の一時ファイルの**歴史的観測位置**で、終了後の永続Fileではない。
 
 **CIの証拠階層**：SHO PR #21の通常CIではSUI Checkoutの絶対Pathを与えないため、Runnerの構文/引数ガードと既存SHO固定Fixtureのみ走り、One-file本体は依然**NOT RUN**。ローカル実試験での**対象の実CLIケース1/1 PASS・非Skip**と両HEAD/Raw Receiptが揃って初めて限定PASS。外部Harnessへの再配布権限やOS/Host隔離は独立の試験とする。
+
+
+---
+<!-- 20261107-sho-onefile-producer-identity-gate -->
+## 実Producerの入力同一性を固定するP0負例
+
+同じ一時Fileの354 bytes/SHAが合っても、**実際にどのSUIコードが生成したか**は別。従前Runnerは与えられた絶対PathのGit HEADを記録するだけだったため、合成の偽Vitestと偽Git Checkoutでも同じ本文が書ければ実SUI Producerの資格を誤認するリスクがあった。
+
+- P0ではレビュー対象のSUI Draft #3397 HEAD 0bc63b944c6f18e0fc8693bd05092ad031997c11を**試験用固定入力**とする。RunnerはSUIの**Git root全体**のtracked cleanliness、root/03_Implement/frontendの実解決先、完全一致HEADをProducer起動**前に**確認する。新しいHEADを試す場合はPR/独立Expectedを照合してから固定値を更新し、暗黙にlatestへ追随しない。
+- SHO testでは独立に合成Git repoと偽Vitestを作り、--sui-frontendへ渡す。**偽Producerを実行する前に拒否する**ことと標準出力に成功Receiptが出ないことを期待する。これは偽Checkout負例であり、元SUIのレビュー/Sourceの真正性を検査する試験ではない。
+- 通常CIのRunner構文・偽Checkout拒否の成功は、**SUI本物のCheckoutと同じ1Fileを共有した成功ではない**。最終P0は上記の正しいSUI HEADでSUI_SHO_P0_OUTPUT→実File→SHO_SUI_P0_INPUT→実CLIを同一試行で実行し、対象opt-in Caseの非SKIP PASS・Raw byte/hash・Git HEAD・Actual Pathを結び付けること。
+- 同一Git HEADであってもnode_modules実バイト/署名、Git remote信頼、許可されたSource/二次開示、OS隔離、Path TOCTOU、Doc Owner Accepted Meaning、SHO Writerを証明しない。以上は別資格とする。Host/Authority/Registryを新設しない。
+
+EXPECTED_SUI_HEADは**試験専用Pin**であって、SUI一般Plugin ABIや運用の最新版制約ではない。Fixture一致をProducer実起動と取り違えないための一因子負例として維持する。
