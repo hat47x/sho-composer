@@ -310,7 +310,9 @@ test('synthetic checkout cannot impersonate the pinned SUI Producer', () => {
       });
     assert.equal(result.error, undefined, String(result.error));
     assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /SUI Producer HEAD is not the independently pinned P0 commit/);
+    assert.match(result.stderr,
+      /SUI Producer HEAD is not the independently pinned P0 commit|SUI frontend path does not match the checked-out repository layout/,
+      'either independent pre-execution provenance gate must reject an imposter checkout');
     assert.equal(result.stdout, '');
     assert.equal(fs.existsSync(marker), false,
       'a synthetic or stale SUI checkout must be rejected before Producer execution');
