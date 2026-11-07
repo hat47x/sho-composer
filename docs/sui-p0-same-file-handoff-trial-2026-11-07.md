@@ -54,3 +54,22 @@ try { npm test } finally { Pop-Location; Remove-Item Env:SHO_SUI_P0_INPUT }
 `SUI HEAD` / `SHO HEAD` / Node版 / OS / `npm test` Test IDと実結果 / Producer output pathとRaw SHA/Size / SHO CLIが実読取したPath・SHA・Parser exact version・Coverage / 初回失敗と修正差分 / Source read status（未取得） / 再配布（なし） / Consumer readback（済/未） / Writer（未実行） / 独立Expected／実行した試験条件 / 最終Owner判断（未受理）を**別欄**で記録。
 
 ※ テストコードの環境変数を与えない通常CIでは、SHOのopt-in同一ファイルケースは**skip**であり、固定Fixture試験のPASSをlive handoffのPASSに数えない。相互に正本を作らず、SUIは出力可能な範囲、SHOは実Readの事実を所有する。
+
+---
+<!-- 20261107-sho-one-command-handoff-runner -->
+## 一回の操作で実行する場合（2026-11-07 追補）
+
+通常の手動2コマンドは残す。**両リポジトリのCheckoutを用意した端末**では、SHO Repoの試験専用Runnerを使うと、SUI実Generator→一つの一時ファイル→SHOの実Readerテスト/実CLIまで順番に実行できる。Node22・両Checkoutでnpm ciを済ませ、SUI Frontendの**絶対Pathを明示**する（SHO RootはRunner自身の親ディレクトリ）。
+
+```sh
+cd '<SHO_CHECKOUT>'
+node scripts/sui-sho-onefile-p0.cjs --sui-frontend '<ABSOLUTE_SUI_CHECKOUT>/03_Implement/frontend'
+```
+
+試験用RunnerはSUI既存Vitestの合成Markdown生成テストを実環境変数付きで実行し、**新規のPrivate一時ファイル354バイト**を作る。SUI/SHO双方の実Git HEADとtracked Worktree cleanを確認、独立Expected SHAと実バイトを照合後、SHOの既存Node test suiteを**同一入力Path指定で実行**（正常なら20 PASS／0 SKIP）。さらに実`bin/sho-inspect.cjs`を同じPathで起動して、実ParserのSHA/byteLength/revision/Link count/coverageとファイル不変を再確認する。
+
+成功時のみ**JSONの限定Receipt**を標準出力し、生成した一時ファイルは成功・失敗とも消去する。引数省略/相対Pathでは実行しない。SUIのVitest依存がない場合も失敗とし、存在しない証拠や静的Fixtureの内容で補わない。
+
+**受領のClaim上限**：これはローカルの合成**一ファイル実Read**を検証するための試験で、SUI本番UI/外部APIの保存・ネットワーク転送やSHO Writer、Original Source、OKF/SEI Meaning受理ではない。Receiptは `originalSourcesRead=false`、`sourceRevision=unknown`、`currentHostGrantVerified=false`、`seiDecisionAccepted=false`を保持する。元SUIの公開Projectionが非単射なので、Card.source・Island/Edge・Holdは復元不能のまま。`actualInputPath`は実行中の一時ファイルの**歴史的観測位置**で、終了後の永続Fileではない。
+
+**CIの証拠階層**：SHO PR #21の通常CIではSUI Checkoutの絶対Pathを与えないため、Runnerの構文/引数ガードと既存SHO固定Fixtureのみ走り、One-file本体は依然**NOT RUN**。ローカル実試験での20/20と両HEAD/Raw Receiptが揃って初めて限定PASS。外部Harnessへの再配布権限やOS/Host隔離は独立の試験とする。
