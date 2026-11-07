@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+'use strict';
+// Test-only orchestrator. One explicitly provided SUI checkout, one SHO checkout,
+// one ephemeral local file, two real product test runners and SHO's real CLI.
+// No network, no writer adoption, no source/meaning/owner attestation.
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+
+const EXPECTED_SHA = '7fd6fde2fbc4d9beaf9de14e8b8f4f5d70003cd2129f1502cdd7c73f50c171cd';
+const EXPECTED_SIZE = 354;
+const shoRoot = path.resolve(__dirname, '..');
+const args = process.argv.slice(2);
+if (args.length !== 2 || args[0] !== '--sui-frontend' || !path.isAbsolute(args[1])) {
+  process.stderr.write('Usage: node scripts/sui-sho-onefile-p0.cjs --sui-frontend <absolute-path-to-SUI/03_Implement/frontend>\n');
+  process.exitCode = 2;
+} else {
+  try {
+    main(args[1]);
+  } catch (error) {
+    process.stderr.write('SUI→SHO same-file trial FAIL: ' + String(error.message || error) + '\n');
+    process.exitCode = 1;
+  }
+}
+
+function execute(program, argv, cwd, extraEnv = {}) {
+  const child = spawnSync(program, argv, {
+    cwd, env: { ...process.env, ...extraEnv }, encoding: 'utf8',
+    timeout: 120_000, maxBuffer: 12 * 1024 * 1024, windowsHide: true,
+  });
+  if (child.error || child.status !== 0) {
+    throw new Error('Child command failed (' + path.basename(program) + ', exit ' +
+      child.status + '): ' + String(child.error || child.stderr || child.stdout).slice(-2200));
+  }
+  return child.stdout;
+}
+
+function headAndClean(dir) {
+  const head = execute('git', ['rev-parse', 'HEAD'], dir).trim();
+  const status = execute('git', ['status', '--porcelain', '--untracked-files=no'], dir);
+  if (status.trim().length !== 0) {
+    throw new Error('Tracked files are modified in ' + dir + '; cannot qualify a non-exact input');
+  }
+  return head;
+}
+
+function main(rawSui) {
+  const sui = fs.realpathSync(rawSui);
+  if (!fs.statSync(sui).isDirectory()) throw new Error('SUI frontend is not a directory');
+  const vitest = path.join(sui, 'node_modules', 'vitest', 'vitest.mjs');
+  if (!fs.existsSync(vitest)) throw new Error('Missing SUI Vitest, run npm ci in the SUI frontend');
+  const testPath = path.join(sui, 'src', 'export', 'context_projection_markdown_handoff.test.ts');
+  if (!fs.existsSync(testPath)) throw new Error('SUI checkout lacks the opt-in synthetic Producer test');
+  const shoTest = path.join(shoRoot, 'test', 'g1b-reader.test.cjs');
+  const shoCli = path.join(shoRoot, 'bin', 'sho-inspect.cjs');
+  if (!fs.existsSync(shoTest) || !fs.existsSync(shoCli)) throw new Error('SHO Reader/CLI is not installed');
+  const suiHead = headAndClean(sui);
+  const shoHead = headAndClean(shoRoot);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sui-sho-p0-'));
+  const actualFile = path.join(tmp, 'producer-output.md');
+  try {
+    // The file MUST be created by the actual SUI Producer test under this attempt.
+    const producerLog = execute(process.execPath, [vitest, 'run',
+      'src/export/context_projection_markdown_handoff.test.ts'], sui,
+    { SUI_SHO_P0_OUTPUT: actualFile });
+    if (!/1 passed/.test(producerLog)) throw new Error('SUI 1/1 Producer test PASS not observable');
+    const stat = fs.lstatSync(actualFile);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== EXPECTED_SIZE) {
+      throw new Error('Producer output is not the required regular file of 354 bytes');
+    }
+    const before = fs.readFileSync(actualFile);
+    const sha = crypto.createHash('sha256').update(before).digest('hex');
+    if (sha !== EXPECTED_SHA) throw new Error('Actual SUI output SHA differs from independent Expected');
+
+    // Runs SHO's real test; the test itself invokes SHO's real CLI on this path.
+    const consumerLog = execute(process.execPath, ['--test', shoTest], shoRoot,
+      { SHO_SUI_P0_INPUT: actualFile });
+    if (!/# pass 19\b/.test(consumerLog) || !/# skipped 0\b/.test(consumerLog)) {
+      throw new Error('Expected full SHO run (19 PASS, 0 SKIP) was not observed');
+    }
+
+    // Re-open the SAME path directly in the real SHO CLI for a structured receipt.
+    const parsed = JSON.parse(execute(process.execPath,
+      [shoCli, 'inspect', actualFile], shoRoot));
+    if (parsed.status !== 'indexed' || parsed.source.byteLength !== EXPECTED_SIZE ||
+      parsed.source.sha256 !== EXPECTED_SHA || parsed.source.revision !== 'unknown' ||
+      parsed.parser.exactVersion !== '14.3.3' || parsed.linkOccurrenceCount !== 0 ||
+      parsed.coverage.allDocumentReferencesEnumerated !== false ||
+      parsed.coverage.unresolvedReferenceCandidatesEvaluated !== false ||
+      parsed.coverage.externalSourcesAcquired !== false ||
+      parsed.coverage.sourceWriterInvoked !== false ||
+      !fs.readFileSync(actualFile).equals(before)) {
+      throw new Error('SHO actual CLI receipt or original producer bytes differ from Expected');
+    }
+    const receipt = {
+      scope: 'synthetic-one-local-file-only', claim: 'qualified-raw-reader-handoff',
+      suiHead, shoHead, node: process.versions.node, platform: process.platform,
+      actualInputPath: actualFile, inputBytes: before.length, inputSha256: sha,
+      parser: parsed.parser.exactVersion, parserScopedMarkdownLinks: parsed.linkOccurrenceCount,
+      allDocumentReferencesEnumerated: false, originalSourcesRead: false,
+      actualConsumerRead: true, writerInvoked: false, externalDisclosure: false,
+      originalSuiSourceOrGraphVerified: false, seiDecisionAccepted: false,
+      fileDeletedAfterTrial: true,
+    };
+    process.stdout.write(JSON.stringify(receipt, null, 2) + '\n');
+  } finally {
+    // The only filesystem changes are the temp file/dir from this attempt.
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
