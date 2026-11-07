@@ -273,3 +273,48 @@ test('one-file local runner is opt-in and syntactically valid', () => {
     assert.equal(denied.stdout, '');
   }
 });
+
+test('synthetic checkout cannot impersonate the pinned SUI Producer', () => {
+  const helper = path.resolve(__dirname, '../scripts/sui-sho-onefile-p0.cjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-sui-imposter-'));
+  const frontend = path.join(tmp, '03_Implement', 'frontend');
+  const producerTest = path.join(frontend, 'src', 'export',
+    'context_projection_markdown_handoff.test.ts');
+  const fakeVitest = path.join(frontend, 'node_modules', 'vitest', 'vitest.mjs');
+  const marker = path.join(tmp, 'fake-producer-ran.txt');
+  try {
+    fs.mkdirSync(path.dirname(producerTest), { recursive: true });
+    fs.mkdirSync(path.dirname(fakeVitest), { recursive: true });
+    fs.writeFileSync(producerTest, '// Synthetic checkout, not the real SUI Producer.\n');
+    fs.writeFileSync(fakeVitest,
+      'require("node:fs").writeFileSync(' + JSON.stringify(marker) + ', "ran");\n');
+
+    const git = (argv) => spawnSync('git', argv, {
+      cwd: tmp, encoding: 'utf8', timeout: 10_000,
+    });
+    for (const command of [
+      ['init', '-q'],
+      ['add', '03_Implement/frontend/src/export/context_projection_markdown_handoff.test.ts'],
+      ['-c', 'user.name=SHO CI', '-c', 'user.email=sho-ci@example.invalid',
+        'commit', '-q', '-m', 'synthetic imposter checkout'],
+    ]) {
+      const done = git(command);
+      assert.equal(done.error, undefined, String(done.error));
+      assert.equal(done.status, 0, done.stderr);
+    }
+
+    const result = spawnSync(process.execPath,
+      [helper, '--sui-frontend', frontend], {
+        cwd: path.resolve(__dirname, '..'),
+        encoding: 'utf8', timeout: 15_000,
+      });
+    assert.equal(result.error, undefined, String(result.error));
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /SUI Producer HEAD is not the independently pinned P0 commit/);
+    assert.equal(result.stdout, '');
+    assert.equal(fs.existsSync(marker), false,
+      'a synthetic or stale SUI checkout must be rejected before Producer execution');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
