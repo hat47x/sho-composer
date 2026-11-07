@@ -61,6 +61,7 @@ function main(rawSui) {
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sui-sho-p0-'));
   const actualFile = path.join(tmp, 'producer-output.md');
+  let receipt;
   try {
     // The file MUST be created by the actual SUI Producer test under this attempt.
     const producerLog = execute(process.execPath, [vitest, 'run',
@@ -99,7 +100,7 @@ function main(rawSui) {
       !fs.readFileSync(actualFile).equals(before)) {
       throw new Error('SHO actual CLI receipt or original producer bytes differ from Expected');
     }
-    const receipt = {
+    receipt = {
       scope: 'synthetic-one-local-file-only', claim: 'qualified-raw-reader-handoff',
       suiHead, shoHead, node: process.versions.node, platform: process.platform,
       actualInputPath: actualFile, inputBytes: before.length, inputSha256: sha,
@@ -110,9 +111,10 @@ function main(rawSui) {
       sourceRevision: 'unknown', currentHostGrantVerified: false,
       timeOfCheckToUseLockVerified: false, fileDeletedAfterTrial: true,
     };
-    process.stdout.write(JSON.stringify(receipt, null, 2) + '\n');
   } finally {
     // The only filesystem changes are the temp file/dir from this attempt.
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+  if (fs.existsSync(tmp)) throw new Error('Ephemeral source file cleanup not confirmed');
+  process.stdout.write(JSON.stringify(receipt, null, 2) + '\n');
 }
