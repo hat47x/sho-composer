@@ -1,0 +1,36 @@
+name: SHO G2-P Source byte patch plan (test only)
+
+on:
+  push:
+    branches:
+      - spike/g2-byte-patch-planner-20261108
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  g2-plan:
+    name: Node 22 G2-P pure planner regression
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install pinned Reader dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Recheck product Reader baseline
+        run: npm test
+      - name: Execute test-only independent source byte patch cases
+        run: node --test experiments/g2_byte_patch/plan.test.cjs
+      - name: State narrow evidence
+        run: echo "This checks a pure patch plan, NOT product Save, no-op write-free filesystem evidence, Host authority, atomic publication, ABA or recovery."
