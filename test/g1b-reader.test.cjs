@@ -178,3 +178,145 @@ test('missing file is distinct from zero-link document', () => {
   assert.equal(JSON.parse(result.stderr).error, 'not-found');
   assert.equal(result.stdout, '');
 });
+
+
+// SHO-SUI-P0-CONSUMER-V1 (SUI #3397 exact Producer bytes; no shared runtime).
+// Expected digest was independently pinned before using SHO's parser output.
+test('SUI P0 Markdown bytes are read unchanged, with honest limited reference coverage', () => {
+  const raw = fs.readFileSync(path.join(__dirname, 'fixtures/sui-to-sho-p0.md'));
+  const expectSha = '7fd6fde2fbc4d9beaf9de14e8b8f4f5d70003cd2129f1502cdd7c73f50c171cd';
+  assert.equal(raw.length, 354);
+  assert.equal(crypto.createHash('sha256').update(raw).digest('hex'), expectSha);
+  const index = inspectRaw(raw, { requestedPath: 'synthetic:SUI-P0' });
+  assert.equal(index.status, 'indexed');
+  assert.equal(index.source.sha256, expectSha);
+  assert.equal(index.source.byteLength, raw.length);
+  assert.equal(index.source.revision, 'unknown');
+  assert.equal(index.source.utf8BomPresent, false);
+  assert.equal(index.parser.exactVersion, '14.3.3');
+  assert.equal(index.linkOccurrenceCount, 0);
+  assert.deepEqual(index.linkOccurrences, []);
+  assert.deepEqual(index.distinctHrefCandidates, []);
+  // A zero-link result is neither Source absence nor an exhaustive document scan.
+  assert.equal(index.coverage.parsedMarkdownLinkTokens, true);
+  assert.equal(index.coverage.allDocumentReferencesEnumerated, false);
+  assert.equal(index.coverage.unresolvedReferenceCandidatesEvaluated, false);
+  assert.equal(index.coverage.externalSourcesAcquired, false);
+  assert.equal(index.coverage.sourceWriterInvoked, false);
+  assert.equal(raw.includes(Buffer.from('hidden:original-A')), false);
+  assert.equal(raw.includes(Buffer.from('secret island A')), false);
+});
+
+test('SUI P0 positive control: without literal escaping the same link is indexed', () => {
+  const raw = fs.readFileSync(path.join(__dirname, 'fixtures/sui-to-sho-p0.md'));
+  const escaped = String.raw`> \[出典らしい記述\]\(https://example\.invalid/ref\)`;
+  const unescaped = '> [出典らしい記述](https://example.invalid/ref)';
+  const original = raw.toString('utf8');
+  assert.equal(original.includes(escaped), true);
+  const changed = original.replace(escaped, unescaped);
+  assert.notEqual(changed, original);
+  const index = inspectRaw(Buffer.from(changed, 'utf8'));
+  assert.equal(index.linkOccurrenceCount, 1);
+  assert.equal(index.linkOccurrences[0].href, 'https://example.invalid/ref');
+  assert.equal(index.coverage.externalSourcesAcquired, false);
+});
+
+
+// Explicit two-repository *local* probe. The SUI Producer must first write
+// exactly this one file via SUI_SHO_P0_OUTPUT. No copying fixtures, network,
+// hidden data, or test-only SHO parser is involved. No env means NOT RUN.
+test('SUI→SHO opt-in one-real-file producer/CLI consumer handoff', {
+  skip: !process.env.SHO_SUI_P0_INPUT,
+}, () => {
+  const filename = process.env.SHO_SUI_P0_INPUT;
+  assert.equal(path.isAbsolute(filename), true, 'an explicit absolute path is required');
+  const metadata = fs.statSync(filename);
+  assert.equal(metadata.isFile(), true, 'only a regular synthetic file is allowed');
+  assert.equal(metadata.size, 354, 'do not accept an unbounded or transformed payload');
+  const expectedSha = '7fd6fde2fbc4d9beaf9de14e8b8f4f5d70003cd2129f1502cdd7c73f50c171cd';
+  const actual = fs.readFileSync(filename);
+  assert.equal(crypto.createHash('sha256').update(actual).digest('hex'), expectedSha);
+  const before = fs.statSync(filename);
+  const child = spawnSync(process.execPath, [
+    path.resolve(__dirname, '../bin/sho-inspect.cjs'), 'inspect', filename
+  ], { encoding: 'utf8', timeout: 10_000 });
+  assert.equal(child.error, undefined, String(child.error));
+  assert.equal(child.status, 0, child.stderr);
+  const index = JSON.parse(child.stdout);
+  assert.equal(index.source.requestedPath, path.resolve(filename));
+  assert.equal(index.source.byteLength, 354);
+  assert.equal(index.source.sha256, expectedSha);
+  assert.equal(index.source.revision, 'unknown');
+  assert.equal(index.parser.exactVersion, '14.3.3');
+  assert.equal(index.linkOccurrenceCount, 0);
+  assert.equal(index.coverage.allDocumentReferencesEnumerated, false);
+  assert.equal(index.coverage.unresolvedReferenceCandidatesEvaluated, false);
+  assert.equal(index.coverage.externalSourcesAcquired, false);
+  assert.equal(index.coverage.sourceWriterInvoked, false);
+  assert.deepEqual(fs.readFileSync(filename), actual);
+  assert.equal(fs.statSync(filename).mtimeMs, before.mtimeMs);
+});
+
+
+test('one-file local runner is opt-in and syntactically valid', () => {
+  const helper = path.resolve(__dirname, '../scripts/sui-sho-onefile-p0.cjs');
+  const check = spawnSync(process.execPath, ['--check', helper], {
+    encoding: 'utf8', timeout: 10_000,
+  });
+  assert.equal(check.status, 0, check.stderr);
+  for (const args of [[], ['--sui-frontend', 'relative-not-absolute']]) {
+    const denied = spawnSync(process.execPath, [helper, ...args], {
+      encoding: 'utf8', timeout: 10_000,
+    });
+    assert.equal(denied.status, 2, denied.stderr);
+    assert.match(denied.stderr, /Usage: node scripts\/sui-sho-onefile-p0\.cjs/);
+    assert.equal(denied.stdout, '');
+  }
+});
+
+test('synthetic checkout cannot impersonate the pinned SUI Producer', () => {
+  const helper = path.resolve(__dirname, '../scripts/sui-sho-onefile-p0.cjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-sui-imposter-'));
+  const frontend = path.join(tmp, '03_Implement', 'frontend');
+  const producerTest = path.join(frontend, 'src', 'export',
+    'context_projection_markdown_handoff.test.ts');
+  const fakeVitest = path.join(frontend, 'node_modules', 'vitest', 'vitest.mjs');
+  const marker = path.join(tmp, 'fake-producer-ran.txt');
+  try {
+    fs.mkdirSync(path.dirname(producerTest), { recursive: true });
+    fs.mkdirSync(path.dirname(fakeVitest), { recursive: true });
+    fs.writeFileSync(producerTest, '// Synthetic checkout, not the real SUI Producer.\n');
+    fs.writeFileSync(fakeVitest,
+      'require("node:fs").writeFileSync(' + JSON.stringify(marker) + ', "ran");\n');
+
+    const git = (argv) => spawnSync('git', argv, {
+      cwd: tmp, encoding: 'utf8', timeout: 10_000,
+    });
+    for (const command of [
+      ['init', '-q'],
+      ['add', '03_Implement/frontend/src/export/context_projection_markdown_handoff.test.ts'],
+      ['-c', 'user.name=SHO CI', '-c', 'user.email=sho-ci@example.invalid',
+        'commit', '-q', '-m', 'synthetic imposter checkout'],
+    ]) {
+      const done = git(command);
+      assert.equal(done.error, undefined, String(done.error));
+      assert.equal(done.status, 0, done.stderr);
+    }
+
+    const result = spawnSync(process.execPath,
+      [helper, '--sui-frontend', frontend], {
+        cwd: path.resolve(__dirname, '..'),
+        encoding: 'utf8', timeout: 15_000,
+      });
+    assert.equal(result.error, undefined, String(result.error));
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr,
+      /SUI Producer HEAD is not the independently pinned P0 commit|SUI frontend path does not match the checked-out repository layout/,
+      'either independent pre-execution provenance gate must reject an imposter checkout');
+    assert.equal(result.stdout, '');
+    assert.equal(fs.existsSync(marker), false,
+      'a synthetic or stale SUI checkout must be rejected before Producer execution');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,31 @@
+name: SHO SUI P0 read-only handoff candidate
+on:
+  push:
+    branches:
+      - test/sui-p0-readonly-handoff-20261107
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  p0-reader:
+    name: SUI raw Markdown candidate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install pinned Reader dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Confirm actual Parser version
+        run: node -e "if(require('markdown-it/package.json').version !== '14.3.3') process.exit(2)"
+      - name: Verify all read-only Reader fixtures including SUI P0 raw bytes
+        run: npm test
