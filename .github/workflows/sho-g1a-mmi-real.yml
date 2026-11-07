@@ -1,0 +1,55 @@
+name: SHO G1a pinned real MMI HTML render (test only)
+
+on:
+  push:
+    branches:
+      - spike/sho-m0-g1-real-mmi-render-20261103
+  pull_request:
+    paths:
+      - 'experiments/m0_ex/g1_mmi_render_probe.cjs'
+      - 'plan/research/fixtures/**'
+      - '.github/workflows/sho-g1a-mmi-real.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  real-mmi-render:
+    name: Real pinned MMI CLI; synthetic Markdown only
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout SHO spike fixture and runner
+        uses: actions/checkout@v4
+      - name: Checkout public MMI at fixed verified source revision
+        uses: actions/checkout@v4
+        with:
+          repository: hat47x/markdown-matrix-injector
+          ref: afb1cdbd32af9b162399430496dc37e5ae013aed
+          path: mmi
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pin observed MMI commit and dependency lock
+        run: |
+          test "$(git -C mmi rev-parse HEAD)" = "afb1cdbd32af9b162399430496dc37e5ae013aed"
+          node --version
+          git -C mmi rev-parse HEAD
+          sha256sum mmi/03_Implement/package-lock.json
+      - name: Install real MMI dependencies from lockfile
+        working-directory: mmi/03_Implement
+        run: npm ci --ignore-scripts
+      - name: Verify harness mock failure detection
+        run: node experiments/m0_ex/g1_mmi_render_probe.cjs --self-test
+      - name: Run REAL MMI CLI HTML rendering on RI-L0-01/02
+        run: |
+          node experiments/m0_ex/g1_mmi_render_probe.cjs \
+            --cwd "$GITHUB_WORKSPACE/mmi/03_Implement" \
+            --identity afb1cdbd32af9b162399430496dc37e5ae013aed \
+            -- node --import tsx src/cli/bootstrap.ts
+      - name: State evidence limits
+        if: always()
+        run: |
+          echo "Only real pinned MMI CLI render in isolated temporary workspace."
+          echo "Not SHO product Reader/Writer, VS Code, Browser DOM/network audit, MMI C-01/T2, AI egress, or Owner acceptance."

@@ -1,0 +1,56 @@
+name: M0-EX research index spike (test-only)
+
+on:
+  push:
+    branches:
+      - spike/sho-m0-ex-offline-cli-20261103
+  pull_request:
+    paths:
+      - 'experiments/m0_ex/**'
+      - 'plan/research/**'
+      - '.github/workflows/sho-m0-ex.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m0-ex-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline-python-probes:
+    name: Python parser and M0 byte-fidelity regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install pinned parser (experimental test dependency only)
+        run: python -m pip install markdown-it-py==4.2.0
+      - name: Verify fixed RI-L0-01 bytes
+        run: |
+          python - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          source = Path("plan/research/fixtures/RI-L0-01.md").read_bytes()
+          actual = sha256(source).hexdigest()
+          expected = "8868469affb2844f03759b0ea4714dcd1b923342b9aa93f1faa2b3805106548a"
+          assert actual == expected, (actual, expected)
+          print(f"RI-L0-01 sha256={actual}")
+          PY
+      - name: Run all 3+7+20 independent Python probes
+        run: |
+          python -m unittest discover -s plan/research -p 'probe_*.py' -v
+          python -m unittest discover -s experiments/m0_ex -p 'test_*.py' -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install MMI-compatible Node parser (test only)
+        run: npm install --prefix experiments/m0_ex --no-save --no-package-lock --ignore-scripts markdown-it@14.3.3
+      - name: Check Node markdown-it grammar and renderer parity
+        run: node experiments/m0_ex/probe_node_markdown_it.cjs
+      - name: Print scope
+        run: |
+          echo "Independent Python+Node parser probes only; not SHO or MMI product, GUI, file-system atomicity, AI, or Owner acceptance."
