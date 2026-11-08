@@ -322,3 +322,93 @@ test('W17 changed output between close and readback yields reconciliation', t =>
   assert.equal(fs.readFileSync(output, 'utf8'), 'late output tampering');
   assert.deepEqual(fs.readFileSync(source), fixture);
 });
+
+test('W18 identical output bytes after output path is rebound still require reconciliation', t => {
+  const { source, output, root } = setup(t);
+  const oldOutput = path.join(root, 'old-output-with-same-bytes.md');
+  let tamperedAtOpen = false;
+  let beforeStat, afterStat;
+  const io = {
+    ...fs,
+    openSync(file, flags) {
+      if (file === output && typeof flags === 'number') {
+        beforeStat = fs.statSync(output);
+        fs.renameSync(output, oldOutput);
+        fs.copyFileSync(oldOutput, output);
+        afterStat = fs.statSync(output);
+        tamperedAtOpen = true;
+      }
+      return fs.openSync(file, flags);
+    }
+  };
+  const receipt = createWorkingCopy(request(
+    source, output, fixture, '別の観点から再掲', '変更', { io }));
+  assert.equal(tamperedAtOpen, true);
+  assert(fs.existsSync(output));
+  assert(fs.existsSync(oldOutput));
+  assert.deepEqual(fs.readFileSync(output), fs.readFileSync(oldOutput));
+  assert.deepEqual(fs.readFileSync(source), fixture);
+  const comparable = Number.isSafeInteger(beforeStat.ino) &&
+    Number.isSafeInteger(afterStat.ino) && beforeStat.ino > 0 &&
+    afterStat.ino > 0 &&
+    (beforeStat.ino !== afterStat.ino || beforeStat.dev !== afterStat.dev);
+  if (!comparable) {
+    t.skip('No distinguishable file identity from this filesystem');
+    return;
+  }
+  assert.equal(receipt.status, 'needs-reconciliation');
+  assert.equal(receipt.reason, 'output-file-identity-changed');
+  assert.equal(receipt.effect, 'output-created-or-rebound');
+});
+test('W19 output A-B-A between close and readback remains historically unknown', t => {
+  const { source, output } = setup(t);
+  let rewritePerformed = false;
+  const io = {
+    ...fs,
+    openSync(file, flags) {
+      if (file === output && typeof flags === 'number') {
+        const original = fs.readFileSync(output);
+        fs.writeFileSync(output, utf8('temporary different bytes'));
+        assert.notDeepEqual(fs.readFileSync(output), original);
+        fs.writeFileSync(output, original);
+        rewritePerformed = true;
+      }
+      return fs.openSync(file, flags);
+    }
+  };
+  const receipt = createWorkingCopy(request(
+    source, output, fixture, '別の観点から再掲', '変更', { io }));
+  assert.equal(rewritePerformed, true);
+  assert.equal(receipt.status, 'working-copy-readback-verified');
+  assert.equal(receipt.sourceRevision, 'unknown');
+  assert.deepEqual(fs.readFileSync(source), fixture);
+  // Output identical bytes and same observed file identity cannot disprove ABA.
+});
+test('W20 unavailable output file identity is explicitly marked unknown', t => {
+  const { source, output } = setup(t);
+  let outputFd = null;
+  const io = {
+    ...fs,
+    openSync(file, flags) {
+      const fd = fs.openSync(file, flags);
+      if (file === output) outputFd = fd;
+      return fd;
+    },
+    fstatSync(fd) {
+      const stat = fs.fstatSync(fd);
+      if (fd === outputFd) return { ...stat, ino: 0 };
+      return stat;
+    },
+    closeSync(fd) {
+      if (fd === outputFd) outputFd = null;
+      return fs.closeSync(fd);
+    }
+  };
+  const receipt = createWorkingCopy(request(
+    source, output, fixture, '別の観点から再掲', '変更', { io }));
+  assert.equal(receipt.status, 'working-copy-readback-verified');
+  assert.equal(receipt.outputIdentityComparison, 'unknown');
+  assert(fs.existsSync(output));
+  assert.deepEqual(fs.readFileSync(source), fixture);
+  // Byte readback success != a durable File identity or publication receipt.
+});
