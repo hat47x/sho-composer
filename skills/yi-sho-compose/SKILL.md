@@ -15,7 +15,8 @@ description: >
 - 対象：ローカルMarkdown内の **markdown-it CommonMark `link_open`** 出現順・表示文字・href・見出し/リスト親子。Readerの`source.sha256`と`byteLength`は**読んだバイト列**の観測。
 - 実装候補：リポジトリmainの `bin/sho-inspect.cjs` → `src/g1b-reader.cjs`。Node.js >=22、固定依存 `markdown-it@14.3.3`、厳密UTF-8、2MiB入力上限。実ロード版はReader応答で確認。
 - 正本：利用者のMarkdown raw bytes。索引は派生Projectionであり、永続Occurrence ID、正確なInline UTF-8 byte span、現行Source revision、本文全URL網羅を提供しない。
-- **製品CLIとして未提供の能力**：著者のEditor選択から確定した保存先への正式Writer/Save、Source acquisition/DOI照合、外部PDF/DOCX生成、TEI/Studio/OKF/SUIへの意味連携、編集Review、実納品、保証されたOS隔離。\n- **実験を区別**：[G2-P PR #24](https://github.com/hat47x/sho-composer/pull/24)はmain統合済みだが原文Bufferに明示UTF-8 byte spanを指定する**pure planner**でFile Writerではない。[G2-W1 Draft #25](https://github.com/hat47x/sho-composer/pull/25)は実別名Working Copyの排他作成・close・再Openの限定CI成功であり、Editor正式Save、no-op write0、CAS/fence/ABA、外部Recipient適格を保証しない。
+- **製品CLIとして未提供の能力**：著者のEditor選択から確定した保存先への正式Writer/Save、Source acquisition/DOI照合、外部PDF/DOCX生成、TEI/Studio/OKF/SUIへの意味連携、編集Review、実納品、保証されたOS隔離。
+- **実験を区別**：[G2-P PR #24](https://github.com/hat47x/sho-composer/pull/24)はmain統合済みだが原文Bufferに明示UTF-8 byte spanを指定する**pure planner**でFile Writerではない。[G2-W1 Draft #25](https://github.com/hat47x/sho-composer/pull/25)は実別名Working Copyの排他作成・close・再Openの限定CI成功であり、Editor正式Save、no-op write0、CAS/fence/ABA、外部Recipient適格を保証しない。
 
 ## 操作の選択
 
@@ -50,4 +51,6 @@ description: >
 
 このSkillの有用性は [評価票](../../evaluations/SHO-SKILL-READER-PILOT-20261108.md) の **Tool-only対照群**と同じSource/Task/Tool権限で測る。Skill本文の取得、Harness実ロード、CLI実Invoke、回答資格を別記録する。TAIの横断Skillは追加群として比較し、無条件で利用しない。
 
-編集・保存が必要ならSHO #4の**G2-W2正式Writer受入待ち**を案内する。#25の`working-copy-readback-verified`は別名作業コピーの読取結果に限り、元文書Save/Ownerレビュー承認ではない。Sourceが同じFileでA→B→Aと戻った場合はSHAとdev/inoの照合でも検出できない負例を持つ。Writerを要求されたからといって実験コードを正式保存機能として呼び出さない。\n\n出典取得・外部REA観測を求める場合はMMI/Hostまたは[TEI #3394](https://github.com/hat47x/tei-platform/issues/3394)の**Observation→Authoring Candidate→Owner Meaning**の段階を区別し、SHOのRaw Link IndexからTEI意味を確定しない。共通データ保存の[KON Dataspace](https://github.com/hat47x/sho-composer/issues/20)は任意Providerの検討であり、接続済み・Upload許可済みと誤認しない。既存CLIにない Source Fetch、Cloud Publish、TEI Source化、Writer/Preview コマンドを創作して実行しない。
+編集・保存が必要ならSHO #4の**G2-W2正式Writer受入待ち**を案内する。#25の`working-copy-readback-verified`は別名作業コピーの読取結果に限り、元文書Save/Ownerレビュー承認ではない。Sourceが同じFileでA→B→Aと戻った場合はSHAとdev/inoの照合でも検出できない負例を持つ。Writerを要求されたからといって実験コードを正式保存機能として呼び出さない。
+
+出典取得・外部REA観測を求める場合はMMI/Hostまたは[TEI #3394](https://github.com/hat47x/tei-platform/issues/3394)の**Observation→Authoring Candidate→Owner Meaning**の段階を区別し、SHOのRaw Link IndexからTEI意味を確定しない。共通データ保存の[KON Dataspace](https://github.com/hat47x/sho-composer/issues/20)は任意Providerの検討であり、接続済み・Upload許可済みと誤認しない。既存CLIにない Source Fetch、Cloud Publish、TEI Source化、Writer/Preview コマンドを創作して実行しない。
