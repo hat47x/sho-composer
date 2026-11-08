@@ -71,17 +71,24 @@ synthetic test fixtures, never to an author's Markdown file.
   ordinal does not become a precise byte span or stable Occurrence ID.
 - [Draft PR #25](https://github.com/hat47x/sho-composer/pull/25) exercises a
   separate **new Working Copy** file, close, reopen and bounded reconciliation.
-  It has limited cross-OS CI evidence, but is **not** an authorized Editor Save.
-  Its A→B→A negative test explicitly shows SHA + file identity cannot prove
-  that no intervening revision occurred. No-op Copy may write; No-op Save must
+  It has limited cross-OS CI evidence (W01–20), but is **not** an authorized Editor Save.
+  W18 catches some same-bytes Output file swaps, while W19 shows that an
+  A→B→A rewrite of the **same output file** remains unobservable using
+  SHA + file identity; W20 records unavailable identity as unknown.
+  These are test-only Source/Output checks, not a Storage version fence. No-op Copy may write; No-op Save must
   separately demonstrate **zero physical writes**.
+- [Draft PR #27](https://github.com/hat47x/sho-composer/pull/27)
+  confirms a **private SHO-owned K1R CI** can read four actual public
+  synthetic TEI Markdown files at fixed pins, with raw-byte and parser-scope
+  receipts. This is **not** OKF format conformance, reference acquisition,
+  a selected shared Plugin call, two-Consumer K2, or Owner meaning acceptance.
 - SUI→SHO [PR #21](https://github.com/hat47x/sho-composer/pull/21)
   is merged for fixed-fixture tests; the actual Producer→same-file→CLI **H1**
   was **SKIPPED** in recorded ordinary CI. SUI projection byte equality is not
   Source identity, TEI Meaning, or an external delivery receipt.
 - [SHO #20](https://github.com/hat47x/sho-composer/issues/20) treats
-  **KON Dataspace** as an optional future Data Provider, not required local
-  Markdown storage. [TEI #3394](https://github.com/hat47x/tei-platform/issues/3394)
+  external storage/transport Providers as **optional future integrations**,
+  never a requirement for local Markdown read/edit. [TEI #3394](https://github.com/hat47x/tei-platform/issues/3394)
   separately tracks REA Observation → TEI Source Candidate/Acceptance → SHO
   document projection. Neither external route is a current CLI capability.
 
