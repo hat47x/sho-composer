@@ -53,4 +53,4 @@ description: >
 
 編集・保存が必要ならSHO #4の**G2-W2正式Writer受入待ち**を案内する。#25の`working-copy-readback-verified`は別名作業コピーの読取結果に限り、元文書Save/Ownerレビュー承認ではない。Sourceが同じFileでA→B→Aと戻った場合はSHAとdev/inoの照合でも検出できない負例を持つ。Writerを要求されたからといって実験コードを正式保存機能として呼び出さない。
 
-出典取得・外部REA観測を求める場合はMMI/Hostまたは[TEI #3394](https://github.com/hat47x/tei-platform/issues/3394)の**Observation→Authoring Candidate→Owner Meaning**の段階を区別し、SHOのRaw Link IndexからTEI意味を確定しない。共通データ保存の[KON Dataspace](https://github.com/hat47x/sho-composer/issues/20)は任意Providerの検討であり、接続済み・Upload許可済みと誤認しない。既存CLIにない Source Fetch、Cloud Publish、TEI Source化、Writer/Preview コマンドを創作して実行しない。
+一般の出典取得は利用可能なMMI/Hostの実能力とGrantを別途確認する。既存システムの逆解析は**独立したREA等の外部解析Provider**の実Observationを起点とし、[TEI #3394](https://github.com/hat47x/tei-platform/issues/3394)の**Observation（T1-A）→TEI Authoring Candidate（T1-B）→Owner Meaning受理**を分ける。SHOのRaw Link IndexだけでREA実取得・正式TEI Source化・意味確定を宣言しない。共通データ保存の[KON Dataspace](https://github.com/hat47x/sho-composer/issues/20)は任意Providerの検討であり、接続済み・Upload許可済みと誤認しない。既存CLIにない Source Fetch、Cloud Publish、TEI Source化、Writer/Preview コマンドを創作して実行しない。
