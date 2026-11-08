@@ -99,3 +99,38 @@ W01は**実G1bのread-only CLIを前後で2回起動する**限定的な製品�
 | **OKF/Vault/AI** | 1つのraw Working Copyの実Readbackは成功する場合がある | OKF派生Bundleの全必要File/Link/Recipient実Read・開示、Vault同期の旧新混在/online-only/ABA、Skill/AI外部Recipientで実出所・許可・Receiptを別に照合 |
 
 **採用判断**：W15の局所identity guardはG2-W1実験の**検出能力の改善**として採用候補に留める。正式なStorage identityやSource RevisionはHost/既存Storageに属する。W16で再現したA→B→Aが残るため、**G2-W1をG2-W2/G3受入済みへ昇格しない**。この資料の追加は新commitを生成するため、上記CIは明示した旧headに紐づく。
+
+## 2026-11-08 追加成熟差分 W18〜W20：出力Pathにも実体差替え・ABA・観測不能がある
+
+W15〜W17は**元Source pathの同bytes別File差替え**と**Outputの異bytes書換え**を観測した。次の見落としは、**OutputがClose後に同bytesの別Fileへ差し替わっても、raw hash/readbackだけなら`working-copy-readback-verified`となる**こと。
+
+### 最小実装差分
+
+- W1 test-only Writerで、`open('wx')`した**出力FDを直接`fstat`**し、生成した作業ファイルの`dev/ino`（観測可能な場合）を保存。書込/Close後に出力pathを**別FDでOpen**した際にも`fstat`し、readback bytes一致に続けてFile Identityを照合する。
+- 出力pathの差替えが区別できる場合は`needs-reconciliation / output-file-identity-changed`、`effect=output-created-or-rebound`。**部分/差替えFileを勝手に消さず**、元Sourceへの適用や正式採用を拒む。
+- 比較できないFile Systemでは成功時でも`outputIdentityComparison=unknown`。比較できた場合にのみ`same-observed-dev-ino`と記録。どちらも永続的なDocument/Storage Revisionではない。
+- Outputそのものが途中でA→B→Aと戻れば、初回FD/再Openの実体とbytesが等しくなり、再読取成功となる。**履歴の無変更は証明できない**。これは元SourceのW16と同じ制約であり、History/CAS/fenceを独自Writerで偽装しない。
+
+### 実行可能な3反例
+
+| ID | 合成実OS入力／間隙 | 独立Expected | 何を証明しないか |
+| --- | --- | --- | --- |
+| **W18** | 出力Close後、元のOutput Fileを残したまま、同じbytesの別Fileをそのpathへ配置 | 元/別Outputとも同じSHAでも、実体が区別できる場合`needs-reconciliation / output-file-identity-changed` | Cloud Vaultや全FileSystemのCAS/Identity |
+| **W19** | 同じOutput Fileに対する A→B→A をreadback前に注入 | byte/FD一致でW1限定成功を返してしまう盲点を明示。永続Source/Output Revisionは不明 | File履歴の無変更・Durable Commit |
+| **W20** | 生成FD/再Open FDの`ino`を観測不能として独立注入 | `working-copy-readback-verified`（byteだけ）でも`outputIdentityComparison=unknown`を明示 | 実体同一・Grant・公開/外部Recipient可用性 |
+
+**CI実証**：test/code固定Commit `eb12e0cc2eff01ef0be9270c3a0a6adb77b3a09a`、[GitHub Actions #42461729731](https://github.com/hat47x/sho-composer/actions/runs/42461729731)の**Ubuntu/Windows両Job completed/success**。実ログのW18〜20は両OSでPASS、W1全体は**Ubuntu20/20 PASS・Windows19 PASS/1 POSIX FIFO専用SKIP・FAIL0**。同Jobで既存G1b Reader Ubuntu21 PASS/1 SKIP・Windows20 PASS/2 SKIP、G2-Pは両OS14/14 PASS。
+
+- **実際の失敗と修正も記録**：初回追加Commit `f0104317...`の[CI #42461646863](https://github.com/hat47x/sho-composer/actions/runs/42461646863)では両OSでW20がFAIL。原因は**試験モックで`fs.Stats`をspreadし`isFile()`等のprototype methodを失ったこと**であり、W18/19はPASS。W20の試験モックを`Stats`オブジェクトのまま`ino=0`にする修正後、上記実CIでW20を含む両OS緑を確認。この初回赤を製品Writerの障害検出・対応成功と取り違えない。
+- **観測上限**：G2-W1は別作業ファイルの現在bytesと二時点のFD Identityの一致／不一致を限定的に比較するtest-onlyコード。inode再利用/Unknown・path/親component置換・Hardlink・ACL/Root・OS crash・fsync/atomic publish・A→B→Aは無保証。実SHO Editor Save/再開とSource/Output version／Authorityを兼ねるものではない。
+
+### G2-W2／G3へ渡す二系統のFile Identity受入票
+
+| レーン | Required/観測項目 | W1時点の資格 | 次の製品受入 |
+| --- | --- | --- | --- |
+| **Origin/Source** | Owner Document・許可Root/realpath、Editor dirty vs disk、実Source FD/raw digest/現在Revision・選択Occurrence/byte span | raw bytesと二時点のdev/inoを限定観測。歴史Version/Grantはunknown | 実Editorの選択・権限・base Revisionに結び付け、無音再選択/別File適用を拒否 |
+| **Output/Working Copy** | 出力先Grant/Root、実新規作成FD、書込・Close、別Open FD、bytes/digest、rebound/partial effect、後続Reader受領 | 候補bytes＋実File readback。dev/inoが観測可能な場合はPath reboundを一部検出 | 実WriterでOutput資格と公開先/受領を別確認。no-op Save物理Write0、異常時の`needs-reconciliation`、原子公開・耐久性はG3 |
+| **History/Publication** | Storage Version/fence、競合検出、A→B→A、atomic visibility/durability/Recovery、外部Recipient実read | **全てunknown / NOT RUN**。SHA/dev/inoでは完成しない | G3実Storageが返す実Version/ReceiptとIndependent Expectedを照合し、Owner/外部開示はさらに別 |
+| **Derived Documents/Consumers** | TEI図面/CRUDと元Semantic Rev、SUIのItem/Canvas Occurrence、OKF派生Bundle/根File全件、AI出典・実送出 | W1によっていずれも資格増加なし | 各既存Owner（SHO #19/#20/#18/#21、TEI/SUI/TAI）の実Consumer受領を分ける |
+
+**採用判断**：Writerを新たに一般化するより、最初に**書いた新Fileと、読み直したPathで得たFileが同じとは限らない**ことを可視化し、作成・Readback・最新版採用・公開を別判定する。G2-W2の正式製品設計に`dev/ino`を必須永続IDとして持ち込まない。Version Authorityは既存Host/StorageとOwner判断に属し、新Host・第二Source/Meaning SSOTは設けない。
