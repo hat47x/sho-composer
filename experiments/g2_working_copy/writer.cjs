@@ -14,14 +14,21 @@ class WorkingCopyError extends Error {
     this.code = code;
   }
 }
-function readRegularBounded(filename, io = fs) {
+function readRegularBounded(filename, io = fs, observedFile = null) {
   const flags = fs.constants.O_RDONLY |
     (process.platform === 'win32' ? 0 : fs.constants.O_NONBLOCK);
   let fd;
   try {
     fd = io.openSync(filename, flags);
-    if (!io.fstatSync(fd).isFile()) {
+    const stat = io.fstatSync(fd);
+    if (!stat.isFile()) {
       throw new WorkingCopyError('unsupported-input-type', 'Regular files only');
+    }
+    // fstat is bound to the opened descriptor, not a second path lookup.
+    // This is a narrow path-replacement hint, NOT an authoritative revision.
+    if (observedFile) {
+      observedFile.dev = stat.dev;
+      observedFile.ino = stat.ino;
     }
     const allocated = Buffer.allocUnsafe(MAX_SOURCE_BYTES + 1);
     let length = 0;
@@ -53,7 +60,8 @@ function createWorkingCopy({
     throw new WorkingCopyError('invalid-path', 'Source and working copy paths required');
   }
   // Any failure before the output handle opens is a non-write attempt.
-  const sourceRaw = readRegularBounded(sourcePath, io);
+  const openedSource = {};
+  const sourceRaw = readRegularBounded(sourcePath, io, openedSource);
   const patch = planRawPatch({
     sourceBytes: sourceRaw, baseSha256, startByte, endByte,
     expectedBytes, replacementBytes
@@ -97,10 +105,23 @@ function createWorkingCopy({
     }
     stage = 'readback-verified';
     // Detect some source drift, not ABA; no CAS, file lock, atomic rename or fsync.
-    const after = readRegularBounded(sourcePath, io);
+    const reopenedSource = {};
+    const after = readRegularBounded(sourcePath, io, reopenedSource);
     if (sha256(after) !== patch.sourceSha256) {
       return { ...base, status: 'needs-reconciliation',
         reason: 'source-changed-after-read', effect: 'output-created-readback-verified' };
+    }
+    // If the two opened file descriptors expose distinct identities, do not
+    // adopt an equal-content path replacement as an unchanged source.
+    // An inode may be reused, absent, or non-authoritative; no ABA proof.
+    const observedIdentity = [openedSource, reopenedSource].every(x =>
+      Number.isSafeInteger(x.dev) && Number.isSafeInteger(x.ino) && x.ino > 0);
+    if (observedIdentity &&
+        (openedSource.dev !== reopenedSource.dev ||
+         openedSource.ino !== reopenedSource.ino)) {
+      return { ...base, status: 'needs-reconciliation',
+        reason: 'source-file-identity-changed',
+        effect: 'output-created-readback-verified' };
     }
     return { ...base, status: 'working-copy-readback-verified',
       effect: 'output-created-readback-verified' };
