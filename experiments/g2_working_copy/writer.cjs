@@ -85,6 +85,14 @@ function createWorkingCopy({
   }
   let stage = 'output-opened';
   try {
+    // The initial opened destination identity is NOT a durable Document ID.
+    // It is useful only for detecting some output path replacements before
+    // the independent readback. Hash equality alone cannot make that claim.
+    const outputOpenedStat = io.fstatSync(fd);
+    if (!outputOpenedStat.isFile()) {
+      throw new WorkingCopyError('unsupported-output-type', 'Regular output file expected');
+    }
+    const outputOpened = { dev: outputOpenedStat.dev, ino: outputOpenedStat.ino };
     let written = 0;
     while (written < patch.candidateBytes.length) {
       const count = io.writeSync(fd, patch.candidateBytes,
@@ -98,10 +106,21 @@ function createWorkingCopy({
     io.closeSync(fd);
     fd = undefined;
     stage = 'output-closed';
-    const saved = readRegularBounded(workingCopyPath, io);
+    const outputReopened = {};
+    const saved = readRegularBounded(workingCopyPath, io, outputReopened);
     if (!saved.equals(patch.candidateBytes)) {
       return { ...base, status: 'needs-reconciliation',
         reason: 'readback-mismatch', effect: 'output-created-or-modified' };
+    }
+    // Compare observed FD identities only when both dev and ino are useful.
+    // Even equality does not disprove changes between these observations.
+    const outputIdentityComparable = [outputOpened, outputReopened].every(x =>
+      Number.isSafeInteger(x.dev) && Number.isSafeInteger(x.ino) && x.ino > 0);
+    if (outputIdentityComparable &&
+        (outputOpened.dev !== outputReopened.dev ||
+         outputOpened.ino !== outputReopened.ino)) {
+      return { ...base, status: 'needs-reconciliation',
+        reason: 'output-file-identity-changed', effect: 'output-created-or-rebound' };
     }
     stage = 'readback-verified';
     // Detect some source drift, not ABA; no CAS, file lock, atomic rename or fsync.
@@ -124,7 +143,9 @@ function createWorkingCopy({
         effect: 'output-created-readback-verified' };
     }
     return { ...base, status: 'working-copy-readback-verified',
-      effect: 'output-created-readback-verified' };
+      effect: 'output-created-readback-verified',
+      outputIdentityComparison: outputIdentityComparable ?
+        'same-observed-dev-ino' : 'unknown' };
   } catch (error) {
     if (fd !== undefined) {
       try { io.closeSync(fd); } catch (_) { /* still uncertain */ }
