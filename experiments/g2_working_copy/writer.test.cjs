@@ -230,3 +230,95 @@ test('W14 writerless FIFO is rejected without waiting for writer on POSIX', {
   assert.throws(() => readRegularBounded(source), { code: 'unsupported-input-type' });
   assert.equal(fs.existsSync(output), false);
 });
+
+test('W15 equal-byte source path replacement must not silently retain identity qualification', t => {
+  const { source, output, root } = setup(t);
+  const previous = path.join(root, 'previous-inode.md');
+  const initiallyOpened = fs.statSync(source);
+  let sourceOpens = 0;
+  let replacementStat = null;
+  const io = {
+    ...fs,
+    openSync(file, flags) {
+      if (file === source && typeof flags === 'number') {
+        sourceOpens++;
+        if (sourceOpens === 2) {
+          // Previous source remains a separate file, while the requested
+          // path now names a different regular file with identical bytes.
+          fs.renameSync(source, previous);
+          fs.copyFileSync(previous, source);
+          replacementStat = fs.statSync(source);
+        }
+      }
+      return fs.openSync(file, flags);
+    }
+  };
+  const receipt = createWorkingCopy(request(
+    source, output, fixture, '別の観点から再掲', '変更',
+    { io }));
+  assert.equal(sourceOpens, 2);
+  assert.deepEqual(fs.readFileSync(source), fixture);
+  assert.deepEqual(fs.readFileSync(previous), fixture);
+  assert(fs.existsSync(output));
+  const distinguishable = Number.isSafeInteger(initiallyOpened.ino) &&
+    Number.isSafeInteger(replacementStat.ino) &&
+    initiallyOpened.ino > 0 && replacementStat.ino > 0 &&
+    (initiallyOpened.dev !== replacementStat.dev ||
+     initiallyOpened.ino !== replacementStat.ino);
+  if (!distinguishable) {
+    t.skip('This filesystem does not expose distinguishable stable dev/ino for this case');
+    return;
+  }
+  assert.equal(receipt.status, 'needs-reconciliation');
+  assert.equal(receipt.reason, 'source-file-identity-changed');
+  assert.equal(receipt.effect, 'output-created-readback-verified');
+  // This is a detectable path replacement, not a general OS-level CAS.
+});
+test('W16 A-B-A rewrite on same opened source identity remains unknown', t => {
+  const { source, output } = setup(t);
+  let sourceOpens = 0;
+  let transientWasDifferent = false;
+  const io = {
+    ...fs,
+    openSync(file, flags) {
+      if (file === source && typeof flags === 'number') {
+        sourceOpens++;
+        if (sourceOpens === 2) {
+          fs.writeFileSync(source, utf8('transient B data'));
+          transientWasDifferent = !fs.readFileSync(source).equals(fixture);
+          fs.writeFileSync(source, fixture);
+        }
+      }
+      return fs.openSync(file, flags);
+    }
+  };
+  const receipt = createWorkingCopy(request(
+    source, output, fixture, '別の観点から再掲', '変更', { io }));
+  assert.equal(sourceOpens, 2);
+  assert.equal(transientWasDifferent, true);
+  assert.deepEqual(fs.readFileSync(source), fixture);
+  assert.equal(receipt.status, 'working-copy-readback-verified');
+  assert.equal(receipt.sourceRevision, 'unknown');
+  assert.equal(receipt.effect, 'output-created-readback-verified');
+  // This test proves the historical ABA blind spot. Even fstat+hash
+  // of current files does not establish continuous Source version.
+});
+test('W17 changed output between close and readback yields reconciliation', t => {
+  const { source, output } = setup(t);
+  const io = {
+    ...fs,
+    openSync(file, flags) {
+      if (file === output && typeof flags === 'number') {
+        fs.writeFileSync(output, utf8('late output tampering'));
+      }
+      return fs.openSync(file, flags);
+    }
+  };
+  const receipt = createWorkingCopy(request(
+    source, output, fixture, '別の観点から再掲', '変更', { io }));
+  assert.equal(receipt.status, 'needs-reconciliation');
+  assert.equal(receipt.reason, 'readback-mismatch');
+  assert.equal(receipt.effect, 'output-created-or-modified');
+  assert.equal(fs.readFileSync(output, 'utf8'), 'late output tampering');
+  assert.deepEqual(fs.readFileSync(source), fixture);
+});
