@@ -49,3 +49,17 @@ W01は**実G1bのread-only CLIを前後で2回起動する**限定的な製品�
 **方式上の結論**：G2-W1では新Reader/Parser/Host/Source Ledger/万能Markdown CSTを追加しない。G1bから得られないbyte-spanやOwner/Authorityを推測せず、G2-W2以降で**既存の文書編集・Provider/Storage契約に接続して**保存資格を証明する。Canvasの表示Occurrence≠Document Source、TEIの意味受理≠SHOのRaw Save、OKF Knowledge Bundle≠Plugin BOM/Execution Receiptを継続的な境界とする。
 
 **CIとOwner判断**：この文書作成時点では、新test-only WriterのCIはまだ別確認対象。GitHub test successが得られても、正式Writer/Public API/保存トランザクションのOwner受入には昇格しない。
+
+## 2026-11-08 実CI追補：W1実File保存/再読取の限定確認
+
+**対象Commit**：`d70912832de3755c7caf618b48a63de1dcfad164`（文書追補前のSHA）。[GitHub Actions #42441495957](https://github.com/hat47x/sho-composer/actions/runs/42441495957) のUbuntu/Windows **両Job completed/success**、実Jobログから次を確認した。
+
+| Suite | Ubuntu | Windows | 注意 |
+| --- | --- | --- | --- |
+| 現行main由来 G1b Reader | 22 tests / **21 pass / 0 fail / 1 skip** | 22 tests / **20 pass / 0 fail / 2 skip** | OS固有の既存テストSKIPをPASSとしない |
+| G2-P Planner | 14 tests / **14 pass / 0 fail** | 14 tests / **14 pass / 0 fail** | Writer動作は含まない |
+| 新G2-W1 Writer | 14 tests / **14 pass / 0 fail** | 14 tests / **13 pass / 0 fail / 1 skip** | W14はPOSIX FIFO専用、WindowsはSKIP |
+
+実行ログでW01（**実G1b子CLI→新Working Copy実Write/別Open→実G1b子CLI**）、W07（部分File/I/O失敗の要照合）、W09（元Source後着変更時はOutput作成と資格を分離）、W14（Ubuntu実FIFO無待機拒否）を個別確認。WindowsのW14がSKIPであるため「Windows FIFO対応」を主張しない。
+
+**誤認防止**：これは本PR branchの試験用Writer実装に対する再現性であり、製品EditorのSave/Overwrite、安全なroot権限、実Storage transaction、fsync耐久性、ABA防止を実証したものではない。同一rawを二つのReader呼出しで確認しただけでは、跨プロセスSource版の無変更も証明できない。この追補は新しいGit commitになるため、上記結果の正確な観測対象は明示した旧SHA。Owner受理・main統合はいずれも未実施。
