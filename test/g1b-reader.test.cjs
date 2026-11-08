@@ -179,6 +179,38 @@ test('missing file is distinct from zero-link document', () => {
   assert.equal(result.stdout, '');
 });
 
+test('R17-03 POSIX FIFO and FIFO symlink are bounded rejects before reading', {
+  skip: process.platform !== 'linux',
+}, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-g1b-fifo-'));
+  const fifo = path.join(tmp, 'pipe.md');
+  const link = path.join(tmp, 'link-to-pipe.md');
+  try {
+    const made = spawnSync('mkfifo', [fifo], {
+      encoding: 'utf8', timeout: 3_000
+    });
+    assert.equal(made.error, undefined, String(made.error));
+    assert.equal(made.status, 0, made.stderr);
+    fs.symlinkSync(fifo, link);
+    assert.equal(fs.lstatSync(fifo).isFIFO(), true);
+    assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+
+    for (const filename of [fifo, link]) {
+      const result = spawnSync(process.execPath, [
+        path.resolve(__dirname, '../bin/sho-inspect.cjs'), 'inspect', filename
+      ], { encoding: 'utf8', timeout: 3_000 });
+      assert.equal(result.error, undefined,
+        'open must not time out: ' + filename + ' ' + String(result.error));
+      assert.equal(result.status, 2, result.stderr);
+      assert.equal(result.stdout, '');
+      assert.equal(JSON.parse(result.stderr).error, 'unsupported-input-type');
+    }
+    assert.equal(fs.lstatSync(fifo).isFIFO(), true);
+    assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
 
 // SHO-SUI-P0-CONSUMER-V1 (SUI #3397 exact Producer bytes; no shared runtime).
 // Expected digest was independently pinned before using SHO's parser output.

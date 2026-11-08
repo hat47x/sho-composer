@@ -9,7 +9,12 @@ const { inspectRaw, ReaderError, MAX_SOURCE_BYTES } =
 // Bound memory before reading: the 2MiB check inside inspectRaw alone would
 // occur only after readFileSync had already allocated the whole file.
 function readBoundedRegularFile(filename) {
-  const fd = fs.openSync(filename, 'r');
+  // On POSIX, opening an untrusted FIFO with plain 'r' can block before
+  // fstat can reject it. Nonblocking open lets us inspect the descriptor.
+  // Windows keeps its previous flags; named-pipe handling needs its own gate.
+  const flags = process.platform === 'win32' ? 'r' :
+    (fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  const fd = fs.openSync(filename, flags);
   try {
     if (!fs.fstatSync(fd).isFile()) {
       throw new ReaderError('unsupported-input-type', 'Expected a regular file');

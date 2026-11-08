@@ -2,10 +2,15 @@ name: SHO G1b Reader candidate
 on:
   push:
     branches:
+      - main
       - feat/sho-g1b-readonly-reader-20261106
+      - fix/sho-g1b-nonblocking-open-20261107
   pull_request:
     branches:
+      - main
       - docs/research-index-ast-fixture-20261102
+permissions:
+  contents: read
 jobs:
   reader:
     name: Reader candidate
