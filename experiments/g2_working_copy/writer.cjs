@@ -1,0 +1,119 @@
+'use strict';
+// G2-W1 test-only working-copy writer.
+// A successful receipt proves a separate file's bytes were reread in this
+// process. It does NOT prove atomic/durable publication, source fencing,
+// filesystem access authorization, or an editor's final Save operation.
+const fs = require('node:fs');
+const { planRawPatch, sha256, MAX_SOURCE_BYTES } =
+  require('../g2_byte_patch/plan.cjs');
+
+class WorkingCopyError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'WorkingCopyError';
+    this.code = code;
+  }
+}
+function readRegularBounded(filename, io = fs) {
+  const flags = fs.constants.O_RDONLY |
+    (process.platform === 'win32' ? 0 : fs.constants.O_NONBLOCK);
+  let fd;
+  try {
+    fd = io.openSync(filename, flags);
+    if (!io.fstatSync(fd).isFile()) {
+      throw new WorkingCopyError('unsupported-input-type', 'Regular files only');
+    }
+    const allocated = Buffer.allocUnsafe(MAX_SOURCE_BYTES + 1);
+    let length = 0;
+    while (length < allocated.length) {
+      const count = io.readSync(fd, allocated, length, allocated.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    if (length > MAX_SOURCE_BYTES) {
+      throw new WorkingCopyError('input-too-large', 'Source exceeds 2 MiB');
+    }
+    return Buffer.from(allocated.subarray(0, length));
+  } finally {
+    if (fd !== undefined) io.closeSync(fd);
+  }
+}
+
+/**
+ * Never overwrites the source or a pre-existing destination.
+ * Caller supplies an explicit exact byte span; the G1b Reader does not.
+ * The returned receipt is NOT a storage transaction or durable Save.
+ */
+function createWorkingCopy({
+  sourcePath, workingCopyPath, baseSha256, startByte, endByte,
+  expectedBytes, replacementBytes, io = fs
+}) {
+  if (typeof sourcePath !== 'string' || !sourcePath ||
+      typeof workingCopyPath !== 'string' || !workingCopyPath) {
+    throw new WorkingCopyError('invalid-path', 'Source and working copy paths required');
+  }
+  // Any failure before the output handle opens is a non-write attempt.
+  const sourceRaw = readRegularBounded(sourcePath, io);
+  const patch = planRawPatch({
+    sourceBytes: sourceRaw, baseSha256, startByte, endByte,
+    expectedBytes, replacementBytes
+  });
+  const base = {
+    sourceSha256: patch.sourceSha256,
+    candidateSha256: patch.candidateSha256,
+    sourceRevision: 'unknown',
+    candidateChanged: patch.changed
+  };
+  let fd;
+  try {
+    fd = io.openSync(workingCopyPath, 'wx');
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      return { ...base, status: 'rejected', reason: 'output-exists',
+        effect: 'existing-output-not-written' };
+    }
+    return { ...base, status: 'indeterminate', reason: 'output-open-failed',
+      effect: 'output-creation-not-confirmed', errorCode: error.code || 'unknown' };
+  }
+  let stage = 'output-opened';
+  try {
+    let written = 0;
+    while (written < patch.candidateBytes.length) {
+      const count = io.writeSync(fd, patch.candidateBytes,
+        written, patch.candidateBytes.length - written, null);
+      if (!Number.isInteger(count) || count <= 0) {
+        throw new WorkingCopyError('short-write', 'No progress while writing');
+      }
+      written += count;
+    }
+    stage = 'write-complete';
+    io.closeSync(fd);
+    fd = undefined;
+    stage = 'output-closed';
+    const saved = readRegularBounded(workingCopyPath, io);
+    if (!saved.equals(patch.candidateBytes)) {
+      return { ...base, status: 'needs-reconciliation',
+        reason: 'readback-mismatch', effect: 'output-created-or-modified' };
+    }
+    stage = 'readback-verified';
+    // Detect some source drift, not ABA; no CAS, file lock, atomic rename or fsync.
+    const after = readRegularBounded(sourcePath, io);
+    if (sha256(after) !== patch.sourceSha256) {
+      return { ...base, status: 'needs-reconciliation',
+        reason: 'source-changed-after-read', effect: 'output-created-readback-verified' };
+    }
+    return { ...base, status: 'working-copy-readback-verified',
+      effect: 'output-created-readback-verified' };
+  } catch (error) {
+    if (fd !== undefined) {
+      try { io.closeSync(fd); } catch (_) { /* still uncertain */ }
+    }
+    return { ...base, status: 'needs-reconciliation',
+      reason: 'io-failed-after-output-open',
+      failedStage: stage, effect: 'output-may-exist-or-be-partial',
+      errorCode: error.code || 'unknown' };
+  }
+}
+module.exports = {
+  createWorkingCopy, readRegularBounded, WorkingCopyError
+};
