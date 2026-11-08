@@ -65,3 +65,19 @@
 Editor Snapshot、Raw Source、Source Revision、Parser/Plugin、Workspace/Root Grant、実FD/保存Receipt、Authoring Review、TEI Meaning Review、公開Disclosureは**別個の証拠**。この試験では最初の二つを指定されたInputでbyte同値確認するのみ。選択Providerの宣言/ロード/実Invoke/ResultやWorld Fingerprintは未実施。新しい共通Host／Registry、万能Lossless AST、第二のDoc/Meaning正本、中央必須KON Dataspaceを前提にしない。SHO単体の通常Markdown編集を外部PluginやOKFのオンライン化待ちにしない。
 
 **実行証拠の状態**：本資料作成時点では当該HEADに対するUbuntu/Windows新CIを未確認。テスト追加は正式製品受入に昇格しない。成功後にRunner ID・正確なtested Git SHA・OS別のPASS/SKIPをこの文書またはPRに追記する。
+
+## 2026-11-08 E0-MAPの実CI記録（固定HEADの限定資格）
+
+**tested Commit：`3f44014b31cfcec3e167e03511c9bbbde45b3aff`**。[GitHub Actions #42486600948](https://github.com/hat47x/sho-composer/actions/runs/42486600948)のE0-MAPジョブは**Ubuntu/Windowsともcompleted/success**。両OSの実Jobログを確認した。
+
+| Suite | Ubuntu | Windows | 範囲 |
+| --- | --- | --- | --- |
+| 現行G1b Reader回帰 | 22 tests / **21 pass / 1 skip / 0 fail** | 22 tests / **20 pass / 2 skip / 0 fail** | 既存G1b製品Reader、OS専用Skipを維持 |
+| G2-P Planner回帰 | **14/14 pass** | **14/14 pass** | 既存test-only raw bytes候補計算 |
+| **E0-MAP新規** | **17/17 pass** | **17/17 pass** | 試験入力された厳密Editor全文・UTF-16選択からraw byte spanを算出 |
+ 
+E01（日本語・絵文字byte差）、E04（混在EOLの複数行）、E05（同じURLの第二出現だけG2-Pで変更）、E17（同byte別OriginでもMapperはOriginを持たない）を実ログで個別確認。**VS Code拡張・Editor Source真正性・G2-W2製品Save・Root/Grant・Storage fence・Owner ReviewはNOT RUN**。成功したのは純粋な写像・一部G2-P連結だけ。
+
+**同時進行の別契約**：[SHO Draft #28](https://github.com/hat47x/sho-composer/pull/28)は**Save Asした場所の相対リンク解決先が変わる**ことを、11件のtest-only preflightで分離（[CI #42486354745](https://github.com/hat47x/sho-composer/actions/runs/42486354745)はUbuntu/Windows成功）。E0-MAPはEditor選択のbyte対応、#28は新保存先に相対的なリンクの解決先差。**G2-W2-Nは#28のリンクPreflightとHostの明示承認、G2-W2-E1は本E0-MAPと実Editor E0-V・正式Writer、G2-W2-E0は無変更Save実write0**をそれぞれ検証する。互いに代用したり、3 PRを1つの製品縦断PASSに集約しない。
+
+**重要な資格上限**：`editorText`はテストが指定した文字列であり、実VS Codeが同じ値を返した証拠ではない。値が異なる場合は例外で止める（安全なDisk Patch範囲なし）が、実EditorのBuffer/Source Revisionを発行する資格はまだない。BOMの`strip-one`は明示された表示モデルのみであり、あらゆるHostのBOM取扱いに適合するとは言えない。UnknownなEOL/Encoding変換を発見することが次のE0-V実証。
