@@ -57,7 +57,11 @@ jobs:
             --bundle tei/testdata/okf-k1-v02 \
             --expected tei/testdata/okf-k1-v02.expected.json \
             --sho sho
-          test -z "$(git -C sho status --porcelain=v1 --untracked-files=all)"
+          # npm ci creates the expected untracked node_modules tree in SHO,
+          # whose repository currently has no .gitignore. Verify that tracked
+          # Source was not changed instead of treating dependencies as edits.
+          git -C sho diff --quiet
+          git -C sho diff --cached --quiet
           test -z "$(git -C tei status --porcelain=v1 --untracked-files=all)"
       - name: State bounded evidence
         shell: bash
