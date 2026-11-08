@@ -396,7 +396,10 @@ test('W20 unavailable output file identity is explicitly marked unknown', t => {
     },
     fstatSync(fd) {
       const stat = fs.fstatSync(fd);
-      if (fd === outputFd) return { ...stat, ino: 0 };
+      // Preserve Stats.isFile() and all prototype methods while simulating
+      // an unavailable inode. Spreading Stats drops methods and would test
+      // the mock rather than the intended unknown-identity behavior.
+      if (fd === outputFd) stat.ino = 0;
       return stat;
     },
     closeSync(fd) {
