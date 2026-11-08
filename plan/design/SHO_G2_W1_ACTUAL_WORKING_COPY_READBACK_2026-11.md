@@ -63,3 +63,39 @@ W01は**実G1bのread-only CLIを前後で2回起動する**限定的な製品�
 実行ログでW01（**実G1b子CLI→新Working Copy実Write/別Open→実G1b子CLI**）、W07（部分File/I/O失敗の要照合）、W09（元Source後着変更時はOutput作成と資格を分離）、W14（Ubuntu実FIFO無待機拒否）を個別確認。WindowsのW14がSKIPであるため「Windows FIFO対応」を主張しない。
 
 **誤認防止**：これは本PR branchの試験用Writer実装に対する再現性であり、製品EditorのSave/Overwrite、安全なroot権限、実Storage transaction、fsync耐久性、ABA防止を実証したものではない。同一rawを二つのReader呼出しで確認しただけでは、跨プロセスSource版の無変更も証明できない。この追補は新しいGit commitになるため、上記結果の正確な観測対象は明示した旧SHA。Owner受理・main統合はいずれも未実施。
+
+## 2026-11-08 追加実証 W15〜W17：同じbytesでも別File、A→B→A、出力の後着改変
+
+前回のW01〜W14は「指定したSource raw bytesから新しいWorking Copyを作って再読取できる」段階。本追補では**元Source pathを別の実Fileで置換してもbytesが同じ**という検出可能な反例と、**途中変更→復元は検出できない**という反例を同時に固定した。
+
+### 実装の最小差分（test-only）
+
+- `readRegularBounded` のFDに対して `fstat` し、実OpenしたSourceの `dev`／`ino` を**一時的な照合値**として記録する。終了時もSource pathを別FDでOpenして `fstat` し、両方が正のsafe integerとして得られる場合だけ`dev/ino`不一致を検出する。
+- **同じSHAでも別File実体なら** `status=needs-reconciliation`、`reason=source-file-identity-changed`、`effect=output-created-readback-verified` を返す。実Working Copyは存在したまま、元Sourceの変更・履歴無変更・採用済みという主張をしない。
+- `dev/ino` はファイルシステム・OSに依存し、値が取得不能・再利用・同値なら検出できない。**同一の実体で内容をA→B→Aと戻せばこの方式は依然成功扱い**になる。Receiptの `sourceRevision=unknown` は変えない。これは**Storageの版/fence/CASの代替ではない**。
+- 出力をcloseした後、独立の実readback前に別Writerが上書きした場合はbyte不一致で `needs-reconciliation/readback-mismatch`。作業ファイルを削除・自動再実行・元文書へ無断適用しない。
+
+### 固定試験とCIの観測
+
+| ID | 実ディスク／割込み条件 | 独立Expected | 結果 |
+| --- | --- | --- | --- |
+| **W15** | 最初のSource FDを閉じた後、同じbytesの別のregular fileへpathを差替える（前の実Fileも残す） | `dev/ino`が識別可能なOSで`needs-reconciliation/source-file-identity-changed`、候補Working Copyは残存 | Ubuntu/Windows PASS |
+| **W16** | 元Sourceを一度別内容へ書換えてから同じ内容へ戻すA→B→A（同じFile実体） | `working-copy-readback-verified` となってしまうBlind Spotを再現し、`sourceRevision=unknown`と明示。**成功=歴史的無変更ではない** | Ubuntu/Windows PASS |
+| **W17** | 出力Fileを閉じた後・readback Open前にbytesを改変する | 出力は残るが`needs-reconciliation/readback-mismatch`、元文書不変 | Ubuntu/Windows PASS |
+
+**実CI証拠**：テスト/コードのhead `4474329b9c513fdd705e38c76b43071c54c413c3` に対する[GitHub Actions #42460700115](https://github.com/hat47x/sho-composer/actions/runs/42460700115)は Ubuntu/Windows共に SUCCESS。実ジョブログ：
+
+- Ubuntu：G1b Reader **21 PASS / 1 SKIP**、G2-P **14/14 PASS**、G2-W1 **17/17 PASS**。FAIL 0。
+- Windows：G1b Reader **20 PASS / 2 SKIP**、G2-P **14/14 PASS**、G2-W1 **16 PASS / 1 POSIX FIFO SKIP**。FAIL 0。
+- W15/W16/W17は両OSで実行されPASS。W15は当該FileSystemの `dev/ino` が違う場合のみ検出を合格とする。検査可能なFile Identityの範囲が増えた証拠で、ファイルシステムを越えるID正本の導入を意味しない。
+
+### G2-W2/G3の受入へ組み込む成熟差分
+
+| Consumer/操作 | G2-W1で今わかること | 次のRequired（未実施） |
+| --- | --- | --- |
+| **SHO Editor→Writer** | raw入力・候補・別Working Copy・readbackが一致する場合がある。Blob/同じリンク集合だけでは元文書の同一性も版履歴も保証しない | **実Editorが選択したOrigin/正当Root/dirty buffer/精密span/Grant**を既存Source Writerへ渡す。Document/Occurrence/Versionを明示してプレビュー・明示受理後に実Save/再開。No-op Saveの**物理writeゼロ**を個別試験 |
+| **Storage/同時Writer** | 同bytes異Fileの一部をFD identity照合で検出。出力後の改変をrereadで検出可能。A→B→Aは検出不能 | Storageが提供する**実Revision token/lock/fence/CAS**と実commit結果で評価。source path/path component/symlink/Hardlink/ACL race、partial FileのCrash Recoveryと曖昧Resultの再照合を独立試験。Hash再読だけで更新資格としない |
+| **TEI Studio・SUI** | File/bytesと表示/意味の同一性は異なる。G2-W1はTEI Provider/SUI Producerを実呼出ししない | TEI StudioとSHOの**同じSourceの実byte消費**、SUI Producer→同一File→SHO ReaderのH1、Data/Function/Business Relation/CRUDとCanvas Occurrenceの別Identity・Source/Meaning受理 |
+| **OKF/Vault/AI** | 1つのraw Working Copyの実Readbackは成功する場合がある | OKF派生Bundleの全必要File/Link/Recipient実Read・開示、Vault同期の旧新混在/online-only/ABA、Skill/AI外部Recipientで実出所・許可・Receiptを別に照合 |
+
+**採用判断**：W15の局所identity guardはG2-W1実験の**検出能力の改善**として採用候補に留める。正式なStorage identityやSource RevisionはHost/既存Storageに属する。W16で再現したA→B→Aが残るため、**G2-W1をG2-W2/G3受入済みへ昇格しない**。この資料の追加は新commitを生成するため、上記CIは明示した旧headに紐づく。
