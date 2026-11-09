@@ -1,0 +1,70 @@
+name: SHO K1 actual TEI Markdown Reader witness (test only)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/sho-okf-k1-real-reader.yml'
+  push:
+    branches:
+      - test/okf-k1-sho-real-reader-20261108
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sho-okf-k1-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  actual-local-file-reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Real SHO G1b CLI at exact known main HEAD (private repo)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: hat47x/sho-composer
+          ref: fc0127400733bac161b3fc0d556f451991d0a510
+          path: sho
+          persist-credentials: false
+      - name: Public TEI K1 source files and test-only receipt script at exact HEAD
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: hat47x/tei-platform
+          ref: 52908f5f4fe95d7049c0beb4d2dd60ee04e80858
+          path: tei
+          persist-credentials: false
+      - name: Node 22 for real SHO CLI
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Install existing SHO Reader dependencies only
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --prefix sho --ignore-scripts --no-audit --no-fund
+      - name: Test one actual TEI source file path through the real SHO CLI
+        shell: bash
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          test "$(git -C sho rev-parse HEAD)" = fc0127400733bac161b3fc0d556f451991d0a510
+          test "$(git -C tei rev-parse HEAD)" = 52908f5f4fe95d7049c0beb4d2dd60ee04e80858
+          python3 -B tei/tools/reference-okf-k1/sho_g1b_receipt_probe.py \
+            --bundle tei/testdata/okf-k1-v02 \
+            --expected tei/testdata/okf-k1-v02.expected.json \
+            --sho sho
+          # npm ci creates the expected untracked node_modules tree in SHO,
+          # whose repository currently has no .gitignore. Verify that tracked
+          # Source was not changed instead of treating dependencies as edits.
+          git -C sho diff --quiet
+          git -C sho diff --cached --quiet
+          test -z "$(git -C tei status --porcelain=v1 --untracked-files=all)"
+      - name: State bounded evidence
+        shell: bash
+        run: |
+          echo 'SHO read-only G1b received TEI synthetic physical Markdown files only.'
+          echo 'NOT OKF F0 conformance, real SUI Producer H1, K2 shared Plugin, source rights, G2 Writer, or accepted meaning.'

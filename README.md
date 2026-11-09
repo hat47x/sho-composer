@@ -1,8 +1,9 @@
-# SHO Composer — G1b Research Index Reader candidate
+# SHO Composer — G1b Research Index Reader（限定機能）
 
-**Draft implementation for [SHO #16](https://github.com/hat47x/sho-composer/issues/16).**
-This is a minimal headless, read-only Markdown link index, not a finished
-SHO Composer application, writer, editor, or accepted public API.
+The G1b read-only Research Index CLI is **present on main**, as tracked in
+[SHO #16](https://github.com/hat47x/sho-composer/issues/16).
+It is a minimal headless Markdown link index, **not** a finished Composer,
+Editor, Writer, or broadly accepted public API. Original source bytes are authoritative.
 
 ## Reproduce
 
@@ -41,8 +42,10 @@ security gate and potential 14/15 grammar differences are tracked in
   not proof that all unresolved references have been diagnosed. See
   [#16 R17-01](https://github.com/hat47x/sho-composer/issues/16).
 - The CLI reads at most 2MiB + 1 byte from a regular file, bounding the
-  initial read allocation. This is not an atomic filesystem snapshot,
-  a concurrent-writer fence, or a CPU/time isolation guarantee.
+  initial read allocation. [Merged PR #22](https://github.com/hat47x/sho-composer/pull/22)
+  adds POSIX nonblocking opening before fstat for an observed Linux FIFO case.
+  This **does not** establish Windows Named Pipe safety, Workspace-root authorization,
+  an atomic filesystem snapshot, a concurrent-writer fence, or CPU/time isolation.
 - A valid zero-link document succeeds with limited coverage. Missing files,
   invalid UTF-8 and excessive input are distinct errors. CLI process success
   is not proof of Preview, OS egress isolation, Owner acceptance or delivery.
@@ -50,13 +53,45 @@ security gate and potential 14/15 grammar differences are tracked in
 ## Verification
 
 Tests compare actual Node markdown-it results to the **independently authored**
-RI-L0-01.expected.json from fixture-only [Draft #12](https://github.com/hat47x/sho-composer/pull/12).
+RI-L0-01.expected.json introduced by [merged PR #12](https://github.com/hat47x/sho-composer/pull/12).
 Do not regenerate this Expected from Reader output. The GitHub Actions
 workflow tests Ubuntu and Windows, and must be inspected at the exact commit
 before asserting CI PASS. The .gitattributes LF rule applies **only** to
 synthetic test fixtures, never to an author's Markdown file.
 
-The fixture-only #12 is this PR's base. Experimental Python CLI #13
-and MMI Renderer runner #14 are **not** dependencies. This implementation
-does not prove G2 Writer, G3 Storage, G4 Preview, TEI Meaning acceptance,
-Paper→Program claims or Benchmark superiority.
+## Adjacent capabilities (separate qualifications)
+
+- [Merged PR #23](https://github.com/hat47x/sho-composer/pull/23) places a
+  **draft** SHO Compose Skill under `skills/yi-sho-compose/SKILL.md`, with an
+  [independent Tool-only comparison plan](evaluations/SHO-SKILL-READER-PILOT-20261108.md).
+  Repository presence is **not** proof that an external Harness has installed,
+  loaded, invoked, or qualified it.
+- [Merged PR #24](https://github.com/hat47x/sho-composer/pull/24)
+  adds a test-only **pure UTF-8 byte-span Patch Planner**. The G1b block-line/
+  ordinal does not become a precise byte span or stable Occurrence ID.
+- [Draft PR #25](https://github.com/hat47x/sho-composer/pull/25) exercises a
+  separate **new Working Copy** file, close, reopen and bounded reconciliation.
+  It has limited cross-OS CI evidence (W01–20), but is **not** an authorized Editor Save.
+  W18 catches some same-bytes Output file swaps, while W19 shows that an
+  A→B→A rewrite of the **same output file** remains unobservable using
+  SHA + file identity; W20 records unavailable identity as unknown.
+  These are test-only Source/Output checks, not a Storage version fence. No-op Copy may write; No-op Save must
+  separately demonstrate **zero physical writes**.
+- [Draft PR #27](https://github.com/hat47x/sho-composer/pull/27)
+  confirms a **private SHO-owned K1R CI** can read four actual public
+  synthetic TEI Markdown files at fixed pins, with raw-byte and parser-scope
+  receipts. This is **not** OKF format conformance, reference acquisition,
+  a selected shared Plugin call, two-Consumer K2, or Owner meaning acceptance.
+- SUI→SHO [PR #21](https://github.com/hat47x/sho-composer/pull/21)
+  is merged for fixed-fixture tests; the actual Producer→same-file→CLI **H1**
+  was **SKIPPED** in recorded ordinary CI. SUI projection byte equality is not
+  Source identity, TEI Meaning, or an external delivery receipt.
+- [SHO #20](https://github.com/hat47x/sho-composer/issues/20) treats
+  external storage/transport Providers as **optional future integrations**,
+  never a requirement for local Markdown read/edit. [TEI #3394](https://github.com/hat47x/tei-platform/issues/3394)
+  separately tracks REA Observation → TEI Source Candidate/Acceptance → SHO
+  document projection. Neither external route is a current CLI capability.
+
+The old Python CLI #13 and MMI Renderer runner #14 were experimental, not
+product Reader dependencies. None of these results proves G2-W2 Editor Save,
+G3 Storage, G4 Studio Consumer, TEI meaning, Paper→Program, or delivery.
