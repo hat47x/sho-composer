@@ -1,0 +1,29 @@
+name: SHO G2-W2 Save As relocation preflight (test-only)
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - test/g2-w2-saveas-relative-link-preflight-20261108
+permissions:
+  contents: read
+jobs:
+  saveas-preflight:
+    name: Save As impact (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install exact Parser dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Confirm actual parser pin
+        run: node -e "if (require('markdown-it/package.json').version !== '14.3.3') process.exit(2)"
+      - name: Independent G2-W2 Save As syntax-only tests
+        run: node --test experiments/g2_saveas_preflight/relocation.test.cjs
