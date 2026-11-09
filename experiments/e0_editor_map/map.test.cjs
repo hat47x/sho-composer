@@ -1,0 +1,168 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { mapEditorSelection } = require('./map.cjs');
+const { sha256, planRawPatch } = require('../g2_byte_patch/plan.cjs');
+const { inspectRaw } = require('../../src/g1b-reader.cjs');
+const utf8 = s => Buffer.from(s, 'utf8');
+function request(raw, editorText, start, end, expectedSelectedText, other = {}) {
+  return { sourceBytes: raw, sourceSha256: sha256(raw),
+    editorText, start, end, expectedSelectedText, ...other };
+}
+test('E01 UTF-16 emoji position maps to a different UTF-8 byte offset', () => {
+  const text = '🐻 a日本語';
+  const raw = utf8(text);
+  const x = mapEditorSelection(request(raw, text,
+    { line: 0, character: 4 }, { line: 0, character: 7 }, '日本語'));
+  assert.equal(x.startUtf16, 4);
+  assert.equal(x.endUtf16, 7);
+  assert.equal(x.startByte, 6); // 🐻 is 4 UTF-8 bytes but 2 UTF-16 units
+  assert.equal(x.endByte, 15);
+  assert.deepEqual(raw.subarray(x.startByte, x.endByte), utf8('日本語'));
+  assert.equal(x.effect, 'none-mapping-only');
+  assert.equal(x.sourceRevision, 'unknown');
+});
+test('E02 BOM-preserving editor view maps after initial BOM without stripping it', () => {
+  const text = '\ufeff# 見出し\r\n- [A](https://example.org/a)\r\n';
+  const raw = utf8(text);
+  const x = mapEditorSelection(request(raw, text,
+    { line: 1, character: 2 }, { line: 1, character: 5 }, '[A]'));
+  assert.equal(x.bomView, 'preserve');
+  assert.equal(x.startByte, raw.indexOf(utf8('[A]')));
+  assert.deepEqual(x.expectedBytes, utf8('[A]'));
+});
+test('E03 explicitly BOM-stripped editor view maps back to original raw bytes', () => {
+  const text = '# 見出し\r\n- [A](https://example.org/a)\r\n';
+  const raw = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), utf8(text)]);
+  const x = mapEditorSelection(request(raw, text,
+    { line: 1, character: 2 }, { line: 1, character: 5 }, '[A]',
+    { bomView: 'strip-one' }));
+  assert.equal(x.startByte, raw.indexOf(utf8('[A]')));
+  assert.equal(x.endByte, x.startByte + 3);
+  assert.equal(raw.subarray(0, 3).toString('hex'), 'efbbbf');
+});
+test('E04 mixed CRLF, bare CR and LF map multi-line selected bytes exactly', () => {
+  const text = '#\r\nfoo\rbar\nbaz';
+  const raw = utf8(text);
+  const x = mapEditorSelection(request(raw, text,
+    { line: 1, character: 1 }, { line: 3, character: 1 },
+    'oo\rbar\nb'));
+  assert.equal(x.startByte, 4);
+  assert.equal(x.endByte, 12);
+  assert.equal(raw.subarray(x.startByte, x.endByte).toString(), 'oo\rbar\nb');
+});
+test('E05 repeated Markdown occurrence is chosen by exact Editor selection, not URL', () => {
+  const text = '- [A](u) [A](u)\n';
+  const raw = utf8(text);
+  const x = mapEditorSelection(request(raw, text,
+    { line: 0, character: 9 }, { line: 0, character: 15 }, '[A](u)'));
+  const p = planRawPatch({
+    sourceBytes: raw, baseSha256: x.sourceSha256,
+    startByte: x.startByte, endByte: x.endByte,
+    expectedBytes: x.expectedBytes, replacementBytes: utf8('[B](v)')
+  });
+  assert.equal(x.startByte, 9);
+  assert.equal(p.candidateBytes.toString(), '- [A](u) [B](v)\n');
+  assert.equal(raw.toString(), text);
+  assert.equal(inspectRaw(raw).linkOccurrenceCount, 2);
+  assert.deepEqual(inspectRaw(p.candidateBytes).linkOccurrences.map(y => y.href),
+    ['u', 'v']);
+});
+test('E06 stale raw base SHA rejects even a nominal no-op selection', () => {
+  const text = '# a\n';
+  assert.throws(() => mapEditorSelection(request(utf8(text), text,
+    { line: 0, character: 0 }, { line: 0, character: 0 }, '',
+    { sourceSha256: sha256(utf8('# b\n')) })), { code: 'stale-source' });
+});
+test('E07 Editor normalized CRLF to LF: do not infer a disk byte span', () => {
+  const raw = utf8('A\r\nB\r\n');
+  assert.throws(() => mapEditorSelection(request(raw, 'A\nB\n',
+    { line: 1, character: 0 }, { line: 1, character: 1 }, 'B')),
+  { code: 'editor-source-diverged' });
+});
+test('E08 Unicode NFD/NFC mismatch is not a license to normalize raw Source', () => {
+  const raw = utf8('café\n');
+  const editorText = 'cafe\u0301\n';
+  assert.throws(() => mapEditorSelection(request(raw, editorText,
+    { line: 0, character: 0 }, { line: 0, character: 4 }, 'cafe')),
+  { code: 'editor-source-diverged' });
+});
+test('E09 dirty Editor buffer differs from disk: no raw disk span or patch', () => {
+  const raw = utf8('# heading\n- old\n');
+  const editorText = '# heading\n- unsaved\n';
+  assert.throws(() => mapEditorSelection(request(raw, editorText,
+    { line: 1, character: 2 }, { line: 1, character: 9 }, 'unsaved')),
+  { code: 'editor-source-diverged' });
+});
+test('E10 splitting a surrogate pair is rejected before bytes are exposed', () => {
+  const text = 'a🐻b';
+  const raw = utf8(text);
+  assert.throws(() => mapEditorSelection(request(raw, text,
+    { line: 0, character: 2 }, { line: 0, character: 3 }, '\udc3b')),
+  { code: 'split-surrogate' });
+});
+test('E11 invalid line and auto-clamped character cannot silently retarget', () => {
+  const text = 'A\r\nB';
+  const raw = utf8(text);
+  assert.throws(() => mapEditorSelection(request(raw, text,
+    { line: 7, character: 0 }, { line: 7, character: 0 }, '')),
+  { code: 'invalid-editor-position' });
+  assert.throws(() => mapEditorSelection(request(raw, text,
+    { line: 0, character: 2 }, { line: 0, character: 2 }, '')),
+  { code: 'clamped-editor-position' });
+});
+test('E12 BOM handling must be explicit, and stripping absent BOM is rejected', () => {
+  const plain = '# no bom\n', raw = utf8(plain);
+  assert.throws(() => mapEditorSelection(request(raw, plain,
+    { line: 0, character: 0 }, { line: 0, character: 1 }, '#',
+    { bomView: 'strip-one' })), { code: 'invalid-bom-profile' });
+  assert.throws(() => mapEditorSelection(request(raw, plain,
+    { line: 0, character: 0 }, { line: 0, character: 1 }, '#',
+    { bomView: 'guess' })), { code: 'invalid-bom-profile' });
+});
+test('E13 wrong old selected string is rejected even when link href is unchanged', () => {
+  const text = '- [A](u)\n', raw = utf8(text);
+  assert.throws(() => mapEditorSelection(request(raw, text,
+    { line: 0, character: 2 }, { line: 0, character: 5 }, '[B]')),
+  { code: 'selection-mismatch' });
+});
+test('E14 malformed Source UTF-8 cannot be decoded with replacement characters', () => {
+  const raw = Buffer.from([0xff, 0x61]);
+  assert.throws(() => mapEditorSelection(request(raw, 'a',
+    { line: 0, character: 0 }, { line: 0, character: 1 }, 'a')),
+  { code: 'invalid-utf8' });
+});
+test('E15 reversed ranges and over-limit source are refused', () => {
+  const text = 'abc', raw = utf8(text);
+  assert.throws(() => mapEditorSelection(request(raw, text,
+    { line: 0, character: 2 }, { line: 0, character: 1 }, '')),
+  { code: 'reverse-selection' });
+  assert.throws(() => mapEditorSelection(request(raw, text,
+    { line: 0, character: 0 }, { line: 0, character: 1 }, 'a',
+    { maxBytes: 2 })), { code: 'input-too-large' });
+});
+test('E16 no-op selection + G2-P is effect-free, not zero-write product Save', () => {
+  const text = '<!-- opaque -->\r\n- 🐻\n';
+  const raw = utf8(text);
+  const x = mapEditorSelection(request(raw, text,
+    { line: 1, character: 2 }, { line: 1, character: 4 }, '🐻'));
+  const p = planRawPatch({
+    sourceBytes: raw, baseSha256: x.sourceSha256,
+    startByte: x.startByte, endByte: x.endByte,
+    expectedBytes: x.expectedBytes, replacementBytes: utf8('🐻')
+  });
+  assert.equal(p.changed, false);
+  assert.deepEqual(p.candidateBytes, raw);
+  assert.equal(p.effect, 'none-planner-only');
+});
+test('E17 equal content from two physical origins has no stable identity in mapper', () => {
+  const text = '- [link](https://example.org/a)', raw = utf8(text);
+  const r = request(raw, text, { line: 0, character: 2 },
+    { line: 0, character: 8 }, '[link]');
+  const a = mapEditorSelection(r);
+  const b = mapEditorSelection({ ...r, sourceBytes: Buffer.from(raw) });
+  assert.deepEqual(a, b);
+  assert.equal(a.sourceRevision, 'unknown');
+  assert.equal(Object.hasOwn(a, 'documentId'), false);
+  // Origin/Grant/Editor buffer generation are caller responsibilities.
+});

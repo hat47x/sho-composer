@@ -1,0 +1,43 @@
+name: SHO E0-MAP Editor selection to raw UTF-8 (test only)
+
+on:
+  push:
+    branches:
+      - spike/editor-selection-byte-map-20261108
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'experiments/e0_editor_map/**'
+      - 'experiments/g2_byte_patch/**'
+      - 'src/g1b-reader.cjs'
+      - '.github/workflows/sho-e0-editor-map.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  e0:
+    name: Editor selection mapping candidate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install exact locked Reader dependency
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check Reader and G2-P untouched regression
+        run: |
+          npm test
+          node --test experiments/g2_byte_patch/plan.test.cjs
+      - name: E0-MAP independent selection mapping cases
+        run: node --test experiments/e0_editor_map/map.test.cjs
+      - name: Scope ceiling
+        run: echo "No real VS Code TextDocument, offsetAt/positionAt, Editor generation, permissions, final Save/Publish, G3 fence or Crash Recovery tested."
