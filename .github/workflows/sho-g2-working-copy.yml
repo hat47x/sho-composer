@@ -1,0 +1,44 @@
+name: SHO G2-W1 explicit working-copy save / actual reread (test only)
+
+on:
+  push:
+    branches:
+      - spike/g2-w1-working-copy-readback-20261108
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'experiments/g2_working_copy/**'
+      - 'experiments/g2_byte_patch/**'
+      - 'src/g1b-reader.cjs'
+      - 'bin/sho-inspect.cjs'
+      - '.github/workflows/sho-g2-working-copy.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  working-copy:
+    name: G2-W1 Reader + exclusive working-copy file evidence
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install exact pinned reader dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Existing Reader regression
+        run: npm test
+      - name: Existing pure Planner regression
+        run: node --test experiments/g2_byte_patch/plan.test.cjs
+      - name: New real file Writer / readback / effect negatives
+        run: node --test experiments/g2_working_copy/writer.test.cjs
+      - name: Explicit qualification limit
+        run: echo "Test-only new working-copy file is NOT original Save, CAS/fence, atomic/fsync publication, crash durability, OS sandbox, consumer qualification, or approved Source."
