@@ -2,17 +2,24 @@
 
 **Draft・Owner未受理。** 本文書は [PR #30](https://github.com/hat47x/sho-composer/pull/30) の初版G2（一文書のRaw Draft保存・再開・競合検出・引用Register）の**次の作業を、後続の実装者が順番に消化できる形**にした実行チケットである。新しいGate名・第二正本・共通Host/Registryは作らない。各チケットのOwnerは既存Issue（[#2](https://github.com/hat47x/sho-composer/issues/2)／[#4](https://github.com/hat47x/sho-composer/issues/4)／[#19](https://github.com/hat47x/sho-composer/issues/19)／[#20](https://github.com/hat47x/sho-composer/issues/20)）。
 
+> **2026-11-11 更新**：A-01／A-02／A-03／A-05 と B-01／B-02 は**実装済み**（後述の「実装状況」列と各チケット末尾の実装メモ）。A-04 は決定案のADRを提示済みで**未受理**。B-03／C／D／E は**未着手**。
+
 ## 0. 現在地（このチケット群の前提）
 
-| 既に実装済み（PR #30） | まだ無いもの |
+| 既に実装済み（PR #30＋後続commit） | まだ無いもの |
 | --- | --- |
 | 一文書のopen→edit→save→close→再開（raw bytes正本） | Editor Host（VS Code/デスクトップUI） |
-| no-op Saveの物理write 0 | 永続Occurrence ID・Document Identity |
-| 外部同時変更の検出と書込み拒否 | Storage版/fence/CAS・原子的公開・耐久性 |
-| 保存失敗の `needs-reconciliation`（部分候補を保持） | 部分候補の recover/inspect/discard 操作 |
-| 引用Register（意図／名目解決先／取得Byte列／Fingerprint／Review） | MMI/TEI/OKF参照Resolver・意味査読 |
-| CLI経易の障害注入（`test/helpers/cli-io-hook.cjs`） | Root/Grant/realpath認可 |
-| 明示的な別Draft保存（`saveDraftAs`） | 相対リンク再資格化の実Preflight（製品側） |
+| no-op Saveの物理write 0 | 永続Occurrence ID・Document Identity（A-04は決定案のみ） |
+| 外部同時変更の検出と書込み拒否 | 実Storage版/fence/CAS・原子的公開・耐久性の保証 |
+| 保存失敗の `needs-reconciliation`（部分候補を保持） | MMI/TEI/OKF参照Resolver・意味査読 |
+| 引用Register（意図／名目解決先／取得Byte列／Fingerprint／Review） | Vault/Cloud/Obsidian同期・納品 |
+| CLI経由の障害注入（`test/helpers/cli-io-hook.cjs`） | B-03 F0→F1、C-01〜C-04、D-01〜D-02、E-01〜E-04 |
+| 明示的な別Draft保存（`saveDraftAs`） | — |
+| **A-01 Root/realpath認可**（`src/g2-authorization.cjs`） | — |
+| **A-02 部分候補のRecovery**（`src/g2-recovery.cjs`） | — |
+| **A-03 相対リンク影響Preflight**（`src/g2-relocation.cjs`） | — |
+| **B-01 合成版tokenの条件付きSave**（`src/g2-storage.cjs`） | — |
+| **B-02 公開・耐久性の限界測定**（`test/g2-durability.test.cjs`） | — |
 
 **証跡の型**：各チケットの「完了」は、**exact HEAD の GitHub Actions（Ubuntu/Windows）が success で、実Job logの `# tests/# pass/# fail/# skipped` を読めること**をもって主張する。ローカルPASS・1OS成功・過去のCI成功は現在の資格にしない。
 
@@ -20,12 +27,17 @@
 
 | ツール | 用途 | 使い方 |
 | --- | --- | --- |
-| `src/g2-document.cjs` | 文書Session。`io` 注入で全FS操作を観測/差し替え可能 | `openDocument({ path, io })` |
+| `src/g2-document.cjs` | 文書Session。`io` 注入で全FS操作を観測/差し替え可能 | `openDocument({ path, authorizedRoot, io })` |
+| `src/g2-authorization.cjs` | Root/Grant/realpath認可。**拒否しかしない** | `createGrant(root)` → `evaluateTarget(grant, path)` |
+| `src/g2-recovery.cjs` | 部分候補の inspect/adopt/discard | `inspectCandidate(...)`／`adoptCandidateAs(...)`／`discardCandidate(...)` |
+| `src/g2-relocation.cjs` | Save Asの名目リンク影響 | `inspectSaveAsLinkImpact({ sourceBytes, sourceDocumentPath, saveAsDocumentPath, grant })` |
+| `src/g2-storage.cjs` | 合成版tokenと条件付きSave（**fenceではない**） | `observeRevision(...)` → `conditionalSave(...)` |
 | `src/g2-references.cjs` | 引用Register | `createReferenceRegister({ root, fetcher })` |
-| `bin/sho-edit.cjs` | 実CLI。exit 0/2/3/4/5 | `node bin/sho-edit.cjs replace doc --old X --new Y` |
-| `test/helpers/cli-io-hook.cjs` | **CLIプロセス内へ競合・部分書込・rename失敗を注入** | `node --require test/helpers/cli-io-hook.cjs bin/sho-edit.cjs ...` と `SHO_TEST_HOOK`／`SHO_TEST_TARGET` |
+| `bin/sho-edit.cjs` | 実CLI。exit 0/2/3/4/5 | `recover`／`relocate`／`--root` を追加済み |
+| `test/helpers/cli-io-hook.cjs` | **CLIプロセス内へ競合・部分書込・rename失敗を注入** | `node --require .../cli-io-hook.cjs bin/sho-edit.cjs ...` と `SHO_TEST_HOOK`／`SHO_TEST_TARGET` |
 | `experiments/g2_byte_patch/plan.cjs` | 純粋byte Patch Planner（test-only） | Planner単体の負例に使う |
 | `experiments/e0_editor_map/map.cjs` | Editor UTF-16選択→raw byte span（test-only） | Editor接続前に再度確認 |
+
 
 ---
 
@@ -74,40 +86,50 @@
 
 ### A-04 Occurrence/Document Identity の設計決定（Owner判断ゲート）
 
+- **状態：決定案を提示済み・未受理。実装なし。**
+- **成果物**：[ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md](ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md)。
 - **目的**：永続Occurrence ID・Document Identity・版の持ち方を決める。**実装より先に決定が必要**（[#4](https://github.com/hat47x/sho-composer/issues/4) のOwner未決事項）。
-- **触るファイル**：設計ADR（`plan/design/`）。実装は決定後。
-- **最小実装**：候補を2〜3案（(a) sidecar JSONにcontent-addressed ID、(b) 記載位置のbyte spanを都度解決（ID無し）、(c) 外部Storageの版token）で比較し、**同一URL別掲載・MOVE/COPY・A→B→A・外部Editor往復**の各ケースで何が保証できるかの表を作る。
-- **独立Expected**：DV-SHO-01/02（[#4](https://github.com/hat47x/sho-composer/issues/4#issuecomment-6572500749)）の「出現同一性」を、各案がどこまで満たすかを明記。
-- **Done means**：Ownerが1案を採用し、それがADRとして残る。**採用前に永続IDを実装しない。**
+- **提示した比較**：(a) sidecar JSONにcontent-addressed ID、(b) 記載位置のbyte spanを都度解決（ID無し）、(c) 外部Storageの版token。**同一URL別掲載・MOVE/COPY・A→B→A・外部Editor往復**の各ケースで何が保証できるかの表。
+- **推奨**：(b)。永続IDを発行すると「不明」を「既知」に見せてしまい、別出現へのReview適用・別文書への出典引継ぎを招くため。
+- **独立Expected**：DV-SHO-01/02（[#4](https://github.com/hat47x/sho-composer/issues/4#issuecomment-6572500749)）の「出現同一性」を、各案がどこまで満たすかを明記済み。
+- **Done means**：Ownerが1案を採用し、それがADRとして残る。**採用前に永続IDを実装しない**（現時点で未実装）。
 - **非目標**：共通Registry・中央IDサービス。
 
-### A-05 CLI競合注入の常設化（本PRで実施済み→維持）
+### A-05 CLI競合注入の常設化（実装済み・維持）
 
 - `test/helpers/cli-io-hook.cjs` と C10–C14 を**常設**する。以降のWriter変更では、このフックで「CLI経由の競合・部分書込・rename失敗」を毎回確認する。
-- **Done means**：CIに含まれ、後続PRで退行させない。
+- **実装メモ**：`SHO_TEST_HOOK=conflict-content|conflict-identity|partial-write|rename-fail`。`conflict-identity` は注入が実際に発火したことを `<doc>.hook-fired` で示す（未発火と「注入したが保存された」を取り違えないため）。
+- **Done means**：CIに含まれ、後続PRで退行させない（`sho-g2-document.yml` の `test:followup`／`test:cli` で実行）。
 
 ---
 
 ## 3. Track B：G3 Storage（Owner：[#20](https://github.com/hat47x/sho-composer/issues/20)）
 
-### B-01 版token/fenceの導入（条件付き更新）
+### B-01 版token/fenceの導入（条件付き更新）— 実装済み（合成tokenまで）
 
+- **状態：合成tokenと条件付き判断を実装。実Storage fenceは未実装。**
+- **成果物**：`src/g2-storage.cjs`、`test/g2-storage.test.cjs`（B-01a〜g）。
 - **目的**：W2-E1（既存文書の明示差分Save）を、**Storageが供給する版**で条件付き更新する。版が無い環境では従来通り**上書きせず別Draft**。
-- **触るファイル**：`src/g2-document.cjs`（`save({ expectedRevision })`）、`src/g2-storage.cjs`（新規・最小）、テスト。
-- **最小実装**：Storage adapter interface（`readRevision()`／`conditionalWrite(revision, bytes)`）を1つだけ作り、ローカルFS実装（mtime+digest+identityの合成token、**保証できないことを明記**）と、将来の実Storage実装を分ける。`revision: 'unknown'` を、tokenが得られた場合のみ具体値に置換する。
-- **独立Expected**：
-  - B-01a 版token一致→保存成功。
-  - B-01b 版token不一致→ `conflict/revision-fence-rejected`、書込み0。
-  - B-01c token不明→ `indeterminate/revision-unknown`、書込み0（**推測で上書きしない**）。
-  - B-01d A→B→Aは依然検出できないことを `coverage.abaRewriteDetected=false` で明示。
-- **Done means**：条件付き更新の3状態（成功/競合/不明）が両OSで区別される。
+- **実装した形**：`observeRevision({ filePath })` が `{state:'observed', token}` または `{state:'unknown', reason}` を返し、`conditionalSave({ filePath, expectedRevision, bytes, writer })` が **saved / conflict / indeterminate の3状態のみ**を返す。**書込みは呼出し側の `writer` に委譲**（このmoduleは公開しない）。tokenは `kind: 'composite-observation-not-a-fence'`。
+- **独立Expected（実測）**：
+  - B-01a 版token一致→`saved`（writerが1回呼ばれる）。
+  - B-01b 版token不一致→ `conflict/revision-fence-rejected`、書込み0・実File不変。
+  - B-01c token不明（target欠落/未指定/別kind）→ `indeterminate/revision-unknown`、書込み0。
+  - B-01d/e A→B→Aは依然検出できないことを `coverage.abaRewriteDetected=false` と `coverage.compositeTokenIsAFence=false` で明示。
+  - B-01f このmodule自身はFileを開かない／書かない（io注入で確認）。
+  - B-01g `openDocument` の `disk.sha256` と token が整合する。
+- **Done means**：条件付き更新の3状態（成功/競合/不明）が両OSで区別される（CIで確認）。
+- **残り**：実Storageが供給する真のversion fence/CASへの置換。**合成tokenをfenceと呼ばない**（Receiptが毎回そう言う）。
 - **非目標**：分散Tx・第二Storage正本・独自DB。
 
-### B-02 原子的公開と耐久性の限界測定
+### B-02 原子的公開と耐久性の限界測定 — 実装済み
 
-- **目的**：temp書込→fsync→rename→directory fsyncの**実際の到達点**をOS別に記録し、保証できない部分を `coverage` に残す。
-- **独立Expected**：B-02a rename前中断で元File不変・候補残存。B-02b rename後・readback前中断で `needs-reconciliation`。B-02c directory fsync非対応OSでは `unsupported` を記録（成功としない）。B-02d クラッシュ相当（プロセスkill）後の部分Fileを `inspect` で判定できる。
+- **状態：限界測定として実装。保証は追加していない。**
+- **成果物**：`test/g2-durability.test.cjs`（B-02a〜e）＋`src/g2-document.cjs` の `published-readback-failed` 分岐。
+- **実装した形**：rename後のreadbackが**失敗**した場合を、`needs-reconciliation/published-readback-failed`・`effect: source-file-replaced-content-unverified`・`failedStage: published-readback` として明示（従来は汎用catchに落ちて `source-file-unchanged` と誤って言い得た）。これも**修正**であり、耐久性の保証ではない。
+- **独立Expected（実測）**：B-02a rename前中断で元File不変・候補残存。B-02b rename後のreadback失敗で「置換済み・内容未検証」。B-02c directory fsyncは `performed|unsupported|failed` のいずれかで、`durabilityVerified=false`。B-02d CLIプロセスが消えた後の部分候補を別プロセスが `inspect` できる。B-02e coverageが測った以上のことを言わない。
 - **Done means**：B-01と合わせて「atomic replaceは保証しない」ことをReceiptが常に言う。
+- **非目標**：fsync/renameの原子的性の**実証**、クラッシュRecoveryの自動化。
 
 ### B-03 Vault/同期・Obsidian相互運用（F0→F1）
 

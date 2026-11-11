@@ -54,6 +54,9 @@ if (!mode || !target) {
       fs.renameSync(target, previous);
       // Same bytes, a different regular file, the same requested path.
       fs.copyFileSync(previous, target);
+      // A marker so the test can tell "the injection never fired" apart from
+      // "the injection fired and the CLI still saved".
+      fs.writeFileSync(target + '.hook-fired', Buffer.from('identity-rebind', 'utf8'));
     } finally {
       injecting = false;
     }

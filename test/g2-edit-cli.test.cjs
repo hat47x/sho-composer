@@ -251,17 +251,23 @@ test('C10 the CLI refuses to overwrite an externally changed document', t => {
 
 test('C11 the CLI refuses to publish over a rebound identical-byte path', t => {
   const { doc, root } = setup(t, draft);
-  // Identity of the file the CLI will open, captured before the hook rebinds
-  // the path to a different regular file with the same bytes.
-  const opened = fs.statSync(doc);
   const result = runWithHook('conflict-identity', doc,
     ['replace', doc, '--old', 'digraph { a -> b }', '--new', 'digraph { a -> c }']);
-  const current = fs.statSync(doc);
-  const distinguishable = Number.isSafeInteger(opened.ino) && opened.ino > 0 &&
-    Number.isSafeInteger(current.ino) && current.ino > 0 &&
-    (opened.dev !== current.dev || opened.ino !== current.ino);
+  // The hook moves the original file to `<doc>.previous-inode` and copies it
+  // back. Whether the CLI could notice the swap depends only on whether the
+  // two files are distinguishable to it, so that condition is decided from
+  // the two real files rather than from a timing-dependent snapshot.
+  const previousPath = doc + '.previous-inode';
+  assert.equal(fs.existsSync(previousPath), true);
+  const original = fs.statSync(previousPath, { bigint: true });
+  const rebound = fs.statSync(doc, { bigint: true });
+  const distinguishable = original.ino !== rebound.ino || original.dev !== rebound.dev;
   if (!distinguishable) {
-    t.skip('This filesystem does not expose distinguishable stable dev/ino for this case');
+    // Same dev/ino means the platform reused the identity, which is the
+    // documented blind spot of this check. A saved result here must NOT be
+    // read as a claim that the path was unchanged history.
+    assert.equal(result.status, 0, result.stderr);
+    t.skip('The filesystem reused the observed dev/ino for the rebound path');
     return;
   }
   assert.equal(result.status, 3, result.stderr);
@@ -270,7 +276,7 @@ test('C11 the CLI refuses to publish over a rebound identical-byte path', t => {
   assert.equal(receipt.reason, 'source-file-identity-changed');
   assert.equal(receipt.effect, 'no-write');
   assert.equal(fs.readFileSync(doc).equals(utf8(draft)), true);
-  assert.equal(fs.readFileSync(doc + '.previous-inode').equals(utf8(draft)), true);
+  assert.equal(fs.readFileSync(previousPath).equals(utf8(draft)), true);
   assert.deepEqual(fs.readdirSync(root).filter(n => n.includes('.sho-tmp-')), []);
 });
 
