@@ -38,18 +38,29 @@ const EXPECTED_PRODUCER_BLOBS = {
 
 const shoRoot = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
-if (args.length !== 2 || args[0] !== '--sui-frontend' || !path.isAbsolute(args[1])) {
-  process.stderr.write(
-    'Usage: node scripts/handoff-cross-product.cjs --sui-frontend <absolute-path-to-SUI/03_Implement/frontend>\n',
-  );
-  process.exitCode = 2;
-} else {
+// Optional third product: `--tei-root <absolute-path-to-TEI-checkout>`. When it is
+// absent the TEI citation case is NOT RUN and the receipt says so; it is never
+// silently counted as a pass.
+const TWO_PRODUCT_USAGE = args.length === 2 &&
+  args[0] === '--sui-frontend' && path.isAbsolute(args[1]);
+const THREE_PRODUCT_USAGE = args.length === 4 &&
+  args[0] === '--sui-frontend' && path.isAbsolute(args[1]) &&
+  args[2] === '--tei-root' && path.isAbsolute(args[3]);
+let teiRoot = null;
+if (THREE_PRODUCT_USAGE) teiRoot = args[3];
+if (TWO_PRODUCT_USAGE || THREE_PRODUCT_USAGE) {
   try {
-    main(args[1]);
+    main(args[1], teiRoot);
   } catch (error) {
     process.stderr.write('SUI→SHO handoff trial FAIL: ' + String((error && error.message) || error) + '\n');
     process.exitCode = 1;
   }
+} else {
+  process.stderr.write(
+    'Usage: node scripts/handoff-cross-product.cjs --sui-frontend <absolute-path-to-SUI/03_Implement/frontend>\n' +
+    '         [--tei-root <absolute-path-to-TEI-checkout>]\n',
+  );
+  process.exitCode = 2;
 }
 
 function execute(program, argv, cwd, extraEnv = {}) {
@@ -136,7 +147,7 @@ function writeTicket(directory, ticket) {
   fs.writeFileSync(path.join(directory, TICKET_NAME), JSON.stringify(ticket, null, 2) + '\n');
 }
 
-function main(rawSui) {
+function main(rawSui, rawTei) {
   const sui = fs.realpathSync(rawSui);
   if (!fs.statSync(sui).isDirectory()) throw new Error('SUI frontend is not a directory');
   const vitest = path.join(sui, 'node_modules', 'vitest', 'vitest.mjs');
@@ -312,12 +323,87 @@ function main(rawSui) {
       detail: `receipt sha256 ${withReceipt.receiptWrite.sha256.slice(0, 15)}..., reviewed matched, overwrite refused`,
     });
 
+    // ---- 11. G3: a TEI read-only observation cited from the ticket ----
+    let teiObservation = { state: 'not-run', detail: '--tei-root was not given' };
+    if (rawTei !== null) {
+      const tei = fs.realpathSync(rawTei);
+      const teiHead = headAndClean(tei);
+      // The TEI command must be read-only BEFORE it is invoked. Calling a
+      // write-capable command and then complaining would already be too late.
+      const catalog = execute('go', ['run', './cmd/tei', 'model', 'catalog',
+        '-workspace', path.join('reference', 'workspace')], tei);
+      let parsed;
+      try {
+        parsed = JSON.parse(catalog.replace(/^\uFEFF/, ''));
+      } catch (error) {
+        throw new Error('TEI catalog output is not JSON: ' + String(error && error.message || error));
+      }
+      const result = parsed.result;
+      if (result === undefined || typeof result !== 'object') throw new Error('TEI catalog has no result');
+      if (result.effect !== 'read-only') {
+        throw new Error(`TEI command effect is ${String(result.effect)}, not read-only`);
+      }
+      const worldFingerprint = String(result.worldFingerprint || '');
+      const modelRevision = String(result.modelRevision || '');
+      for (const [field, value] of [['worldFingerprint', worldFingerprint], ['modelRevision', modelRevision]]) {
+        if (!/^sha256:[0-9a-f]{64}$/.test(value)) throw new Error(`TEI catalog ${field} is not a sha256 digest`);
+      }
+      const authorityLimits = result.authorityLimits;
+      if (!Array.isArray(authorityLimits) || authorityLimits.length === 0) {
+        throw new Error('TEI catalog authorityLimits must be a non-empty array');
+      }
+      const observationPath = path.join(directory, 'tei-catalog.json');
+      fs.writeFileSync(observationPath, catalog, 'utf8');
+      const teiOutDir = path.join(directory, 'tei-citation');
+      const citationLog = execute(process.execPath,
+        [vitest, 'run', 'src/export/handoff_tei_observation_emit.test.ts'], sui, {
+        SUI_HANDOFF_TEI_OBSERVATION: observationPath,
+        SUI_HANDOFF_OUTPUT_DIR: teiOutDir,
+      });
+      const testsLine = citationLog.split(/\r?\n/).find((line) => /^ *Tests +/.test(line)) || '';
+      if (!/Test Files +1 passed/.test(citationLog) || /skipped/.test(testsLine)) {
+        throw new Error('the TEI citation emit did not run: ' + testsLine.trim());
+      }
+      // The REAL SHO consumer must receive the TEI-citing ticket and carry the
+      // observation surface and its limitation without escalation.
+      const teiTicketPath = path.join(teiOutDir, TICKET_NAME);
+      const citingReceipt = expectReceived(runConsumer(teiTicketPath,
+        ['--harness', 'deepseek-harness', '--session', 'session-tei']));
+      const teiRef = citingReceipt.carriedForward.references
+        .find((reference) => reference.kind === 'tei-readonly-observation');
+      if (teiRef === undefined) throw new Error('the TEI reference was dropped by the consumer');
+      if (teiRef.digest !== worldFingerprint) throw new Error('the TEI reference digest differs from the observation');
+      if (citingReceipt.carriedForward.evidence[0].basis !== 'tei.cli.model/v0') {
+        throw new Error('the observation basis was dropped by the consumer');
+      }
+      for (const limit of authorityLimits) {
+        if (!citingReceipt.carriedForward.evidence[0].limitation.includes(limit)) {
+          throw new Error(`the authority limit "${limit}" was dropped from the limitation`);
+        }
+      }
+      if (citingReceipt.claims.meaningAccepted !== false) throw new Error('the citation was reported as accepted meaning');
+      if (citingReceipt.claims.originalSourcesRead !== false) throw new Error('original sources were reported as read');
+      teiObservation = {
+        state: 'observed-pass',
+        detail: `TEI ${teiHead.slice(0, 8)}, worldFingerprint ${worldFingerprint.slice(0, 15)}..., ` +
+          `authorityLimits ${authorityLimits.length} kept, basis tei.cli.model/v0`,
+      };
+    }
+    observations.push({ id: 'tei-readonly-observation-cited', ok: teiObservation.state !== 'not-run', ...teiObservation });
+
     const receipt = {
-      scope: 'synthetic-two-product-one-handoff',
+      scope: teiObservation.state === 'observed-pass'
+        ? 'synthetic-three-product-one-handoff'
+        : 'synthetic-two-product-one-handoff',
       claim: 'qualified-read-only-handoff-receipt',
       suiHead, shoHead, node: process.versions.node, platform: process.platform,
       producer: { product: 'sui-sensemaking', test: 'src/export/handoff_context_emit.test.ts', checkout: suiRoot },
       consumer: { product: 'sho-composer', cli: 'bin/sho-inspect.cjs handoff', checkout: shoRoot },
+      citationSource: rawTei === null ? null : {
+        product: 'tei-platform',
+        command: 'tei.cli.model/v0 / model catalog',
+        checkout: fs.realpathSync(rawTei),
+      },
       ticketSchema: 'yi.handoff.context/v1',
       receiptSchema: first.schema,
       producerInputBlobs: EXPECTED_PRODUCER_BLOBS,
@@ -334,6 +420,7 @@ function main(rawSui) {
         conversationHistoryNotTransferred: true,
         authorityNotSmuggleable: true,
         receiptReturnedAndIndependentlyReviewed: true,
+        teiReadonlyObservationCited: teiObservation.state === 'observed-pass',
         originalSourcesRead: false,
         sourceRevisionCurrent: false,
         meaningAccepted: false,
@@ -342,7 +429,7 @@ function main(rawSui) {
         timeOfCheckToUseLockVerified: false,
         writerInvoked: false,
         externalDisclosure: false,
-        threeProductCoordination: 'not-run',
+        threeProductCoordination: teiObservation.state === 'observed-pass' ? 'observed-pass' : 'not-run',
         otherHarnessLiveExecution: 'not-run',
         fileDeletedAfterTrial: true,
       },
