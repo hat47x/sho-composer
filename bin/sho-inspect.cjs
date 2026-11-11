@@ -5,25 +5,27 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { inspectRaw, ReaderError, MAX_SOURCE_BYTES } =
   require('../src/g1b-reader.cjs');
-const { receiveHandoff, HandoffError } = require('../src/handoff_envelope.cjs');
+const { receiveHandoff, writeHandoffReceipt, HandoffError } = require('../src/handoff_envelope.cjs');
 
 const USAGE = [
   'Usage: node bin/sho-inspect.cjs inspect <local.md>',
   '       node bin/sho-inspect.cjs handoff <ticket.json> [--harness <name>] [--session <label>]',
+  '                                            [--receipt-out <absolute-dir>]',
 ].join('\n');
 
 function parseHandoffArgs(args) {
-  const options = { harness: null, sessionLabel: null };
+  const options = { harness: null, sessionLabel: null, receiptOut: null };
   const rest = [];
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === '--harness' || arg === '--session') {
+    if (arg === '--harness' || arg === '--session' || arg === '--receipt-out') {
       const value = args[index + 1];
       if (typeof value !== 'string' || value.length === 0) {
         return { error: `usage`, message: `${arg} requires a non-empty value` };
       }
       if (arg === '--harness') options.harness = value;
-      else options.sessionLabel = value;
+      else if (arg === '--session') options.sessionLabel = value;
+      else options.receiptOut = value;
       index += 1;
       continue;
     }
@@ -102,7 +104,14 @@ function main(args) {
   }
   try {
     const receipt = receiveHandoff(parsed.ticketPath, parsed.options);
-    process.stdout.write(JSON.stringify(receipt, null, 2) + '\n');
+    let receiptWrite = null;
+    if (parsed.options.receiptOut !== null) {
+      // An explicit request only. No receipt means no receipt file: a failed
+      // receive throws above, and this branch is never reached.
+      receiptWrite = writeHandoffReceipt(receipt, parsed.options.receiptOut);
+    }
+    const output = receiptWrite === null ? receipt : { ...receipt, receiptWrite };
+    process.stdout.write(JSON.stringify(output, null, 2) + '\n');
     return 0;
   } catch (error) {
     const code = error instanceof HandoffError ? error.code : 'handoff-read-failed';

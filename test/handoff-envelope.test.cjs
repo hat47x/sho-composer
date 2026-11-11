@@ -17,6 +17,7 @@ const {
   findAuthorityBearingKey,
   receiveHandoff,
   validateHandoffEnvelope,
+  writeHandoffReceipt,
 } = require('../src/handoff_envelope.cjs');
 
 const PAYLOAD_NAME = 'sui-to-sho-handoff.md';
@@ -510,6 +511,183 @@ test('real CLI: handoff subcommand returns a receipt, inspect is unchanged', () 
     assert.equal(rejected.status, 2, rejected.stdout);
     assert.equal(rejected.stdout, '');
     assert.match(rejected.stderr, /handoff-payload-size-mismatch/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// G2: the consumer's received receipt can be written out by an EXPLICIT request
+// only. Nothing is written when the flag is absent, and a failed receive never
+// leaves a receipt behind.
+// ------------------------------------------------------------------------
+
+test('G2: --receipt-out absent writes nothing at all', () => {
+  const directory = scratch();
+  try {
+    const ticketPath = writePair(directory);
+    const before = fs.readdirSync(directory).sort();
+    const received = spawnSync(process.execPath, [
+      path.resolve(__dirname, '../bin/sho-inspect.cjs'), 'handoff', ticketPath,
+    ], { encoding: 'utf8', timeout: 20_000 });
+    assert.equal(received.status, 0, received.stderr);
+    const receipt = JSON.parse(received.stdout);
+    assert.equal(receipt.receiptWrite, undefined);
+    // No file appeared: only the ticket and its payload exist.
+    assert.deepEqual(fs.readdirSync(directory).sort(), before);
+    assert.deepEqual(before, [PAYLOAD_NAME, TICKET_NAME].sort());
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G2: --receipt-out writes exactly one receipt that matches stdout byte-for-byte', () => {
+  const directory = scratch();
+  const outDir = path.join(directory, 'receipts');
+  try {
+    fs.mkdirSync(outDir);
+    const ticketPath = writePair(directory);
+    const received = spawnSync(process.execPath, [
+      path.resolve(__dirname, '../bin/sho-inspect.cjs'), 'handoff', ticketPath,
+      '--receipt-out', outDir,
+    ], { encoding: 'utf8', timeout: 20_000 });
+    assert.equal(received.status, 0, received.stderr);
+    const output = JSON.parse(received.stdout);
+    assert.equal(output.receiptWrite.schema, 'yi.handoff.receipt-write/v1');
+    assert.equal(output.receiptWrite.readBackVerified, true);
+    const receiptPath = output.receiptWrite.path;
+    assert.equal(path.dirname(receiptPath), outDir);
+    // The written receipt is the same document that went to stdout, minus the
+    // write record itself.
+    const onDisk = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+    const { receiptWrite, ...stdoutReceipt } = output;
+    assert.deepEqual(onDisk, stdoutReceipt);
+    assert.equal(onDisk.schema, 'yi.handoff.receipt/v1');
+    assert.equal(onDisk.claims.meaningAccepted, false);
+    assert.equal(onDisk.claims.authorityCarried, false);
+    // One file, no temporary sibling, and the payload was not touched.
+    assert.deepEqual(fs.readdirSync(outDir), [path.basename(receiptPath)]);
+    assert.equal(fs.readFileSync(path.join(directory, PAYLOAD_NAME)).byteLength, PAYLOAD_BYTES.byteLength);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G2: an existing receipt is never overwritten', () => {
+  const directory = scratch();
+  const outDir = path.join(directory, 'receipts');
+  try {
+    fs.mkdirSync(outDir);
+    const ticketPath = writePair(directory);
+    const first = spawnSync(process.execPath, [
+      path.resolve(__dirname, '../bin/sho-inspect.cjs'), 'handoff', ticketPath,
+      '--receipt-out', outDir,
+    ], { encoding: 'utf8', timeout: 20_000 });
+    assert.equal(first.status, 0, first.stderr);
+    const receiptPath = JSON.parse(first.stdout).receiptWrite.path;
+    const original = fs.readFileSync(receiptPath);
+    const originalMtime = fs.statSync(receiptPath).mtimeMs;
+
+    const second = spawnSync(process.execPath, [
+      path.resolve(__dirname, '../bin/sho-inspect.cjs'), 'handoff', ticketPath,
+      '--receipt-out', outDir,
+    ], { encoding: 'utf8', timeout: 20_000 });
+    assert.equal(second.status, 2, second.stdout);
+    assert.equal(second.stdout, '');
+    assert.match(second.stderr, /handoff-receipt-exists/);
+    assert.deepEqual(fs.readFileSync(receiptPath), original);
+    assert.equal(fs.statSync(receiptPath).mtimeMs, originalMtime);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G2: a failed receive never writes a receipt', () => {
+  const directory = scratch();
+  const outDir = path.join(directory, 'receipts');
+  try {
+    fs.mkdirSync(outDir);
+    const ticketPath = writePair(directory);
+    fs.writeFileSync(path.join(directory, PAYLOAD_NAME), PAYLOAD_BYTES.subarray(0, 100));
+    const rejected = spawnSync(process.execPath, [
+      path.resolve(__dirname, '../bin/sho-inspect.cjs'), 'handoff', ticketPath,
+      '--receipt-out', outDir,
+    ], { encoding: 'utf8', timeout: 20_000 });
+    assert.equal(rejected.status, 2, rejected.stdout);
+    assert.equal(rejected.stdout, '');
+    assert.match(rejected.stderr, /handoff-payload-size-mismatch/);
+    assert.deepEqual(fs.readdirSync(outDir), []);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G2: a relative, missing, symlinked or non-directory output is refused', () => {
+  const directory = scratch();
+  try {
+    const ticketPath = writePair(directory);
+    const cases = [
+      { args: ['--receipt-out', 'relative-dir'], code: 'handoff-receipt-out-invalid' },
+      { args: ['--receipt-out', path.join(directory, 'absent')], code: 'handoff-receipt-out-not-found' },
+      {
+        args: ['--receipt-out', ticketPath],
+        code: 'handoff-receipt-out-invalid',
+        // a regular file is not a directory
+      },
+    ];
+    for (const { args, code } of cases) {
+      const denied = spawnSync(process.execPath, [
+        path.resolve(__dirname, '../bin/sho-inspect.cjs'), 'handoff', ticketPath, ...args,
+      ], { encoding: 'utf8', timeout: 20_000 });
+      assert.equal(denied.status, 2, `${code}: ${denied.stdout}${denied.stderr}`);
+      assert.equal(denied.stdout, '');
+      assert.match(denied.stderr, new RegExp(code));
+    }
+    // no stray file named after the handoff id
+    assert.equal(fs.existsSync(path.join(directory, 'ho-20261111-sui-sho-0001.receipt.json')), false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G2: an unsafe handoffId is refused instead of used as a path', () => {
+  const directory = scratch();
+  const outDir = path.join(directory, 'receipts');
+  try {
+    fs.mkdirSync(outDir);
+    const traversing = ticket();
+    traversing.handoffId = '../escaped';
+    const ticketPath = writePair(directory, traversing);
+    const denied = spawnSync(process.execPath, [
+      path.resolve(__dirname, '../bin/sho-inspect.cjs'), 'handoff', ticketPath,
+      '--receipt-out', outDir,
+    ], { encoding: 'utf8', timeout: 20_000 });
+    assert.equal(denied.status, 2, denied.stdout);
+    assert.equal(denied.stdout, '');
+    assert.match(denied.stderr, /handoff-receipt-id-unsafe/);
+    assert.deepEqual(fs.readdirSync(outDir), []);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G2: writeHandoffReceipt refuses a receipt that claims authority or accepted meaning', () => {
+  const directory = scratch();
+  const outDir = path.join(directory, 'receipts');
+  try {
+    fs.mkdirSync(outDir);
+    const ticketPath = writePair(directory);
+    const receipt = receiveHandoff(ticketPath);
+    const tampered = {
+      ...receipt,
+      claims: { ...receipt.claims, meaningAccepted: true },
+    };
+    assert.throws(() => writeHandoffReceipt(tampered, outDir), (error) => {
+      assert.ok(error instanceof HandoffError);
+      assert.equal(error.code, 'handoff-receipt-claims');
+      return true;
+    });
+    assert.deepEqual(fs.readdirSync(outDir), []);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

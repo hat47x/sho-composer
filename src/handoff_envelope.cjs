@@ -400,6 +400,90 @@ function receiveHandoff(ticketPath, { harness = null, sessionLabel = null } = {}
   return receipt;
 }
 
+/**
+ * G2: write ONE receipt to an explicitly given directory.
+ *
+ * The receipt is the consumer's own observation, not an authority. Writing it
+ * is an explicit operation by the caller: there is no automatic, background,
+ * or network send here. A receipt that failed validation never reaches this
+ * function because receiveHandoff throws before returning one.
+ *
+ * Fail-closed rules:
+ * - the directory must already exist (this function does not create hierarchies)
+ * - the file name is derived from handoffId, which must be a bare file name
+ * - `wx` means an existing receipt is NEVER overwritten
+ */
+function writeHandoffReceipt(receipt, directory) {
+  if (receipt === null || typeof receipt !== 'object') {
+    throw new HandoffError('handoff-receipt-invalid', 'receipt must be an object');
+  }
+  if (receipt.schema !== 'yi.handoff.receipt/v1') {
+    throw new HandoffError('handoff-receipt-schema', 'receipt.schema must be yi.handoff.receipt/v1');
+  }
+  if (receipt.status !== 'received') {
+    // A rejected or unknown attempt must not leave a receipt on disk.
+    throw new HandoffError('handoff-receipt-status',
+      `refusing to write a receipt with status ${JSON.stringify(receipt.status)}`);
+  }
+  const claims = receipt.claims;
+  if (claims === null || typeof claims !== 'object' ||
+      claims.authorityCarried !== false || claims.meaningAccepted !== false) {
+    throw new HandoffError('handoff-receipt-claims',
+      'a receipt must not carry authority or accepted meaning');
+  }
+  const leak = findAuthorityBearingKey(receipt);
+  if (leak !== null) {
+    throw new HandoffError('handoff-authority-field',
+      `authority-bearing field is not allowed at ${leak}`);
+  }
+  const handoffId = receipt.ticket && receipt.ticket.handoffId;
+  if (typeof handoffId !== 'string' || !BARE_FILENAME_PATTERN.test(handoffId)) {
+    throw new HandoffError('handoff-receipt-id-unsafe',
+      'ticket.handoffId must be a bare file name for the receipt file');
+  }
+  if (typeof directory !== 'string' || directory.length === 0 || !path.isAbsolute(directory)) {
+    throw new HandoffError('handoff-receipt-out-invalid',
+      'receipt output must be an explicit absolute directory');
+  }
+  let stat;
+  try {
+    stat = fs.lstatSync(directory);
+  } catch (error) {
+    throw new HandoffError('handoff-receipt-out-not-found',
+      String((error && error.message) || error));
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new HandoffError('handoff-receipt-out-invalid',
+      'receipt output must be a real directory, not a symlink or a file');
+  }
+  const receiptPath = path.join(directory, `${handoffId}.receipt.json`);
+  const bytes = Buffer.from(JSON.stringify(receipt, null, 2) + '\n', 'utf8');
+  let written;
+  try {
+    fs.writeFileSync(receiptPath, bytes, { flag: 'wx', mode: 0o600 });
+  } catch (error) {
+    if (error && error.code === 'EEXIST') {
+      throw new HandoffError('handoff-receipt-exists', 'a receipt already exists; never overwrite');
+    }
+    throw new HandoffError('handoff-receipt-write-failed',
+      String((error && error.message) || error));
+  }
+  // Independent read-back of exactly the bytes written. A receipt that cannot
+  // be re-read is not a delivered receipt.
+  const readBack = fs.readFileSync(receiptPath);
+  if (!readBack.equals(bytes)) {
+    throw new HandoffError('handoff-receipt-readback-mismatch',
+      'the written receipt bytes do not match this attempt');
+  }
+  return {
+    schema: 'yi.handoff.receipt-write/v1',
+    path: receiptPath,
+    byteLength: bytes.length,
+    sha256: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`,
+    readBackVerified: true,
+  };
+}
+
 module.exports = {
   HANDOFF_SCHEMA,
   DISCLOSURE_SCOPES,
@@ -413,4 +497,5 @@ module.exports = {
   parseTicket,
   receiveHandoff,
   readBoundedRegularFile,
+  writeHandoffReceipt,
 };
