@@ -272,6 +272,46 @@ function main(rawSui) {
     observations.push({ id: 'disclosure-scope-widened', ok: true, detail: widenedScope.error });
     restoreTicket();
 
+    // ---- 10. G2: the Producer independently reviews the written receipt ----
+    const receiptDir = path.join(directory, 'receipts');
+    fs.mkdirSync(receiptDir);
+    const withReceipt = expectReceived(runConsumer(ticketPath,
+      ['--harness', 'deepseek-harness', '--session', 'session-g2', '--receipt-out', receiptDir]));
+    if (withReceipt.receiptWrite === undefined) throw new Error('no receipt write record');
+    if (withReceipt.receiptWrite.readBackVerified !== true) throw new Error('receipt readback not verified');
+    const writtenReceiptPath = withReceipt.receiptWrite.path;
+    if (path.dirname(writtenReceiptPath) !== receiptDir) throw new Error('receipt written outside the requested dir');
+    if (!fs.existsSync(writtenReceiptPath)) throw new Error('the receipt file does not exist');
+    const ticketBytes = fs.readFileSync(ticketPath);
+    const ticketSha256 = 'sha256:' + crypto.createHash('sha256').update(ticketBytes).digest('hex');
+    // The Producer's own review runs the REAL SUI module under vitest, with the
+    // ticket digest computed HERE from the actual ticket bytes.
+    const reviewLog = execute(process.execPath, [vitest, 'run',
+      'src/export/handoff_receipt_review.test.ts'], sui, {
+      SUI_HANDOFF_RECEIPT_DIR: receiptDir,
+      SUI_HANDOFF_TICKET_SHA256: ticketSha256,
+    });
+    // The opt-in file case must actually run, not skip. A skipped case would
+    // otherwise turn "the receipt was reviewed" into an unverified claim.
+    const testsLine = reviewLog.split(/\r?\n/).find((line) => /^ *Tests +/.test(line)) || '';
+    if (!/Test Files +1 passed/.test(reviewLog) || /skipped/.test(testsLine)) {
+      throw new Error('the SUI receipt review did not run the file case: ' + testsLine.trim());
+    }
+    // A second write must never overwrite the first receipt.
+    const secondWrite = runConsumer(ticketPath,
+      ['--receipt-out', receiptDir]);
+    expectRejected(secondWrite, 'handoff-receipt-exists');
+    // The receipt on disk is the same document the consumer printed.
+    const onDisk = JSON.parse(fs.readFileSync(writtenReceiptPath, 'utf8'));
+    if (onDisk.claims.meaningAccepted !== false || onDisk.claims.authorityCarried !== false) {
+      throw new Error('the written receipt escalated meaning or authority');
+    }
+    if (onDisk.ticket.sha256 !== ticketSha256) throw new Error('the receipt names a different ticket');
+    observations.push({
+      id: 'receipt-returned-and-reviewed', ok: true,
+      detail: `receipt sha256 ${withReceipt.receiptWrite.sha256.slice(0, 15)}..., reviewed matched, overwrite refused`,
+    });
+
     const receipt = {
       scope: 'synthetic-two-product-one-handoff',
       claim: 'qualified-read-only-handoff-receipt',
@@ -293,6 +333,7 @@ function main(rawSui) {
         partialReceiptFailsClosed: true,
         conversationHistoryNotTransferred: true,
         authorityNotSmuggleable: true,
+        receiptReturnedAndIndependentlyReviewed: true,
         originalSourcesRead: false,
         sourceRevisionCurrent: false,
         meaningAccepted: false,
