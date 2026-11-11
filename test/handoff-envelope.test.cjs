@@ -825,3 +825,23 @@ test('G3: an evidence entry without basis is rejected instead of silently droppe
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+test('G5: harness-switch runner is opt-in, syntactically valid and argv-only', () => {
+  const runner = path.resolve(__dirname, '../scripts/handoff-harness-switch.cjs');
+  const check = spawnSync(process.execPath, ['--check', runner], {
+    encoding: 'utf8', timeout: 20_000,
+  });
+  assert.equal(check.error, undefined, String(check.error));
+  assert.equal(check.status, 0, check.stderr);
+  for (const args of [[], ['--ticket', 'relative.json', '--harness-a', 'a', '--harness-b', 'b',
+    '--harness-b-argv', 'relative.exe']]) {
+    const denied = spawnSync(process.execPath, [runner, ...args], {
+      encoding: 'utf8', timeout: 20_000,
+    });
+    assert.equal(denied.error, undefined, String(denied.error));
+    assert.equal(denied.status, 2, denied.stderr);
+    assert.match(denied.stderr, /Usage: node scripts\/handoff-harness-switch\.cjs/);
+    assert.equal(denied.stdout, '');
+    // ARGV mode: the runner must not accept a shell command string.
+    assert.match(denied.stderr, /--harness-b-argv/);
+  }
+});
