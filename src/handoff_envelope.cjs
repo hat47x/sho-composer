@@ -215,15 +215,43 @@ function validateHandoffEnvelope(value) {
   // and the receipt says they were not interpreted. Rejecting them would break
   // forward compatibility; interpreting them would break the "unknown values
   // stay unknown" invariant. Carrying is the only option that satisfies both.
+  //
+  // This covers NESTED unknown keys too, not just the top level. A v1 Producer
+  // already emits `producer.productSkill` and `consumer.entrypoint`, which this
+  // consumer does not read: dropping them would erase the record of which
+  // Product Skill was actually loaded, which is exactly the kind of evidence a
+  // later reader needs. So unknown keys inside a KNOWN container are collected
+  // under `unknownFields.<container>.<key>` rather than dropped.
   const KNOWN_TOP_LEVEL = new Set([
     'schema', 'handoffId', 'emittedAt', 'producer', 'consumer', 'purpose', 'task',
     'target', 'revision', 'disclosure', 'payload', 'references', 'evidence',
     'unresolved', 'usageRestrictions', 'obligations', 'dependenciesToConfirm',
     'consumerRecheck', 'residualWork', 'transport', 'conversationHistory',
   ]);
+  const KNOWN_NESTED = {
+    producer: new Set(['product', 'entrypoint', 'version']),
+    consumer: new Set(['product']),
+    transport: new Set(['harness', 'sessionLabel', 'authority']),
+    conversationHistory: new Set(['included']),
+  };
   const unknownFields = {};
+  const putNested = (container, key, entry) => {
+    if (unknownFields[container] === undefined) unknownFields[container] = {};
+    unknownFields[container][key] = entry;
+  };
   for (const [key, entry] of Object.entries(value)) {
-    if (!KNOWN_TOP_LEVEL.has(key)) unknownFields[key] = entry;
+    if (!KNOWN_TOP_LEVEL.has(key)) {
+      unknownFields[key] = entry;
+      continue;
+    }
+    const knownNested = KNOWN_NESTED[key];
+    if (knownNested === undefined || entry === null || typeof entry !== 'object' ||
+        Array.isArray(entry)) {
+      continue;
+    }
+    for (const [nestedKey, nestedEntry] of Object.entries(entry)) {
+      if (!knownNested.has(nestedKey)) putNested(key, nestedKey, nestedEntry);
+    }
   }
   return {
     schema: HANDOFF_SCHEMA,
@@ -320,6 +348,14 @@ function validateHandoffEnvelope(value) {
         value.transport.sessionLabel.length > 0 ? value.transport.sessionLabel : null,
       authority: TRANSPORT_AUTHORITY,
     },
+    // G2-fix: the note is carried verbatim instead of dropped. A future
+    // extension to conversationHistory would otherwise be lost silently.
+    conversationHistory: {
+      included: value.conversationHistory.included,
+      note: value.conversationHistory.note === undefined
+        ? undefined
+        : value.conversationHistory.note,
+    },
   };
 }
 
@@ -370,16 +406,21 @@ function receiveHandoff(ticketPath, { harness = null, sessionLabel = null } = {}
   addCheck('payload-present', true, payloadPath);
 
   const payloadDigest = crypto.createHash('sha256').update(payloadRaw).digest('hex');
-  addCheck('payload-byte-length', payloadRaw.length === ticket.payload.byteLength,
-    `declared ${ticket.payload.byteLength}, observed ${payloadRaw.length}`);
+  // The ticket's byteLength is a BYTE count. A Buffer's `.length` is also a byte
+  // count, but comparing against a value derived from a JS string would compare
+  // characters. Compute the byte length explicitly so the two sides of the
+  // comparison cannot drift by encoding.
+  const payloadByteLength = Buffer.byteLength(payloadRaw);
+  addCheck('payload-byte-length', payloadByteLength === ticket.payload.byteLength,
+    `declared ${ticket.payload.byteLength}, observed ${payloadByteLength}`);
   addCheck('payload-digest', payloadDigest === ticket.payload.sha256.slice('sha256:'.length),
     `declared ${ticket.payload.sha256}, observed sha256:${payloadDigest}`);
-  if (payloadRaw.length !== ticket.payload.byteLength ||
+  if (payloadByteLength !== ticket.payload.byteLength ||
       payloadDigest !== ticket.payload.sha256.slice('sha256:'.length)) {
     // Fail closed before any interpretation. A truncated, oversized or
     // substituted payload is not a partial success.
     throw new HandoffError(
-      payloadRaw.length !== ticket.payload.byteLength
+      payloadByteLength !== ticket.payload.byteLength
         ? 'handoff-payload-size-mismatch'
         : 'handoff-payload-digest-mismatch',
       `payload bytes do not match the ticket declaration (declared ${ticket.payload.byteLength} bytes, ` +
@@ -423,6 +464,14 @@ function receiveHandoff(ticketPath, { harness = null, sessionLabel = null } = {}
         rawSource: ticket.disclosure.rawSource,
       },
       transport: ticket.transport,
+      // G2-fix: the v1 fields a v1 consumer does not read are still carried, so
+      // the receipt records what the ticket actually said. Losing them would
+      // erase the record of which Product Skill was loaded, and which consumer
+      // entrypoint the ticket named. They live under `unknownFields` as the
+      // nested unknown keys they are, and are surfaced here for readability.
+      producerSkill: (ticket.unknownFields.producer || {}).productSkill ?? null,
+      consumerEntrypoint: (ticket.unknownFields.consumer || {}).entrypoint ?? null,
+      conversationHistory: ticket.conversationHistory,
       // A v1 consumer that does not know a field still carries it, and says so.
       // Dropping it would lose evidence the ticket was carrying.
       unknownFields: ticket.unknownFields,

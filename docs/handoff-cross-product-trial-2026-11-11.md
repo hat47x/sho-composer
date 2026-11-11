@@ -76,12 +76,13 @@ Runnerの観測 `receipt-returned-and-reviewed` がこの往復を実測する�
 
 実行結果のJSONは [handoff-cross-product-trial-receipt-2026-11-11.json](handoff-cross-product-trial-receipt-2026-11-11.json)。
 
-- SUI HEAD `393b8e2f19342ed969e65eed6c8c2a8dbc56d3a1`（Producer入力3ファイルはピン留めblobと一致・未変更）、SHO HEAD `af4a679ff50e396ead1d3734e4fcfb9dcb142278`（tracked clean）、TEI は `origin/main`（`2a9a14c07`）
+- SUI HEAD `55f1c9f9776147ef820d05e5dd209178716cae7d`（Producer入力3ファイルはピン留めblobと一致・未変更）、SHO HEAD `f37f382`（tracked clean）、TEI は `origin/main`（`113f61aa85`）
   - Receipt の `shoHead` は**実行時点**のHEAD。Receiptファイル自身は同一commitで追加されるため、commit後のHEADはReceiptの値と一致しない。一致を要求する場合は Runner を再実行して齟齬を記録する。
   - 来歴ゲートは**repo全体のHEAD一致ではなくProducer入力のblobピン**。無関係な開発中commitで試験が不成立にならない一方、Producerコードが変わると崩れる。
 - Node v24.19.0／Windows／markdown-it 14.3.3／Go 1.27.0（TEI CLI）
-- 12件の観測すべて ok。Receipt の `claims` は `realProductProducer/Consumer=true`、`independentReread=true`、`harnessSwitchDoesNotAmplify=true`、`partialReceiptFailsClosed=true`、`conversationHistoryNotTransferred=true`、`authorityNotSmuggleable=true`、`receiptReturnedAndIndependentlyReviewed=true`、`sessionResumeRechecks=true`、`teiReadonlyObservationCited=true`（三製品モード）
+- 14件の観測すべて ok。Receipt の `claims` は `realProductProducer/Consumer=true`、`independentReread=true`、`harnessSwitchDoesNotAmplify=true`、`partialReceiptFailsClosed=true`、`conversationHistoryNotTransferred=true`、`authorityNotSmuggleable=true`、`receiptReturnedAndIndependentlyReviewed=true`、`teiReadonlyObservationCited=true`（三製品モード）
 - 同時に `originalSourcesRead=false`・`sourceRevisionCurrent=false`・`meaningAccepted=false`・`seiDecisionAccepted=false`・`currentHostGrantVerified=false`・`timeOfCheckToUseLockVerified=false`・`writerInvoked=false`・`externalDisclosure=false`
+- **Session再開について**：観測 `new-process-rereceive` は「別プロセス・別Sessionラベルで再受領し、payload・checks・carriedForward が完全一致」ことを示す。Receipt の `claims.newProcessRereceive=true`・`claims.harnessSessionResume="not-run"`。**実 Harness の Session 再開（Goal Round跨ぎ・Host再起動）は未実行**であり、これを合格として記録しない。
 
 ## 資格の上限
 
@@ -90,5 +91,5 @@ Runnerの観測 `receipt-returned-and-reviewed` がこの往復を実測する�
 - **G5（実Harness切替）** は別Runner（`scripts/handoff-harness-switch.cjs`）。DeepSeek Harness と Claude Code の実CLIで確認する。
 - Runner の CI（`--sui-frontend` を与えない）では Producer を実行しない。通常CIのPASSを live handoff のPASSに数えない。
 - G6（SEI Exact Bindingとの照合）は TAI の `evaluations/tools/check-handoff-sei-binding.cjs`。**照合であり意味受理ではない**。成功しても `reference-linked-unverified` に留める。
-- 三製品以上の協調・Session 再開の実製品確認・別 Harness への移行実試験は **NOT RUN**。次の段階として [TAI の設計文書](../../../tai-pleroma/docs/yi-constellation/cross-product-handoff-context-v1-2026-11-11.md) に段階を分けて記す。
+- 三製品以上の協調は **observed-pass**（`--tei-root` 明示時）。**Session 再開の実製品確認**（Goal Round跨ぎ・Host再起動）と**別 Harness への移行実試験**は **NOT RUN**。次の段階として [TAI の設計文書](../../../tai-pleroma/docs/yi-constellation/cross-product-handoff-context-v1-2026-11-11.md) に段階を分けて記す。
 - 共通実行基盤の新設・権限境界の変更は行わない。Owner判断が必要な項目はそこへ残す。
