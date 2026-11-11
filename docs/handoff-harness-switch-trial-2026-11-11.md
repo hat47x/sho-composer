@@ -49,9 +49,20 @@ node scripts/handoff-harness-switch.cjs `
 
 Receipt は [handoff-harness-switch-trial-receipt-2026-11-11.json](handoff-harness-switch-trial-receipt-2026-11-11.json)。
 
-- Harness A: `deepseek-harness`／Harness B: `claude-code`（Claude Code 2.1.302）
+### 異なるHarness間（本命）
+
+- Harness A: `deepseek-harness`（DeepSeek Harness 0.2.2-rc.1）／Harness B: `claude-code`（Claude Code 2.1.302）
 - 票 `sha256:d0c3c5880d096b…`／payload `sha256:7fd6fde2fbc4d9be…`（354 bytes）
 - 7観測すべて ok
+
+### 同一Harnessの別Session間（対照）
+
+異なるHarnessが使えない環境（Claude Code のセッション上限で `unrecognized_model` になる等）では、**同一Harnessの別Session**を対照として走らせることができる。これは「異なるHarness間」の証拠ではないが、Runnerの機構が動くことの対照になる。
+
+- Harness A: `deepseek-harness-session-1`／Harness B: `deepseek-harness-session-2`
+- 同じく7観測すべて ok
+
+**対照の読み方**：対照が通っても「異なるHarness間で増幅しない」ことの証拠にはならない。逆に対照が通らなければ機構側のbugである。
 
 ## 資格の上限（NOT RUN）
 
