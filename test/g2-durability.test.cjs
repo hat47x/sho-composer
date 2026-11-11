@@ -142,6 +142,7 @@ test('B-02e the receipt never claims more than it measured', t => {
     abaRewriteDetected: false,
     referenceOrMeaningQualification: false,
     authorizedRootProvided: false,
+    authorizationRequired: false,
     authorizationBasis: 'not-asserted-by-caller',
     osPermissionModelDelegated: true
   });
