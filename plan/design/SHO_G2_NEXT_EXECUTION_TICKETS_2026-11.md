@@ -45,21 +45,32 @@
 
 ### A-01 Root/Grant/realpath認可の導入（W2-N前提）
 
+- **状態：実装済み（A-01a〜i、10 tests、両OS CI green）。**
+- **成果物**：`src/g2-authorization.cjs`／`test/g2-authorization.test.cjs`。
 - **目的**：`save`／`saveDraftAs` の前に、**許可Root・resolved realpath・symlink race**を検査し、root外・未認可パスを書込み前に拒否する。
 - **依存**：なし（最初にやる）。
 - **触るファイル**：`src/g2-document.cjs`（preflight拡張）、`test/g2-document.test.cjs`。
-- **最小実装**：`openDocument({ authorizedRoot })` を追加。open時とsave前に `fs.realpathSync` で実解決先を取得し、(a) root外、(b) open時点とsave時点でrealpath不一致、(c) 親directoryがsymlinkで別rootへ逸脱、を区別。`status: 'conflict'`／`'indeterminate'` と `reason` を返す。**root未指定時の既定は「認可済みroot無し＝保存しない」か「cwdのみ」かはOwner判断（提案：明示root必須、未指定は `authorization-missing` で拒否）**。
+- **最小実装**：`openDocument({ authorizedRoot })` を追加。open時とsave前に `realpathSync` で実解決先を取得し、(a) root外、(b) open時点とsave時点でrealpath不一致、(c) 親directoryがsymlinkで別rootへ逸脱、を区別。`status: 'conflict'`／`'indeterminate'` と `reason` を返す。
+- **root未指定時の既定**：Owner判断（提案：明示root必須、未指定は `authorization-missing` で拒否）。**現状は「Grant未指定＝従来動作」で、Receiptに `authorizedRootProvided: false` を明示する**（A-01g）。
 - **独立Expected**：
   - A-01a root内の通常documentは保存成功（従来D01と同一）。
-  - A-01b `../outside/x.md` は `conflict/outside-authorized-root`、書込み0。
-  - A-01c open後にdocument pathの親を別rootへのsymlinkへ差替え→saveは `conflict/resolved-path-changed`、書込み0。
-  - A-01d realpath取得不能（削除済み等）は `indeterminate/preflight-resolve-failed`、書込み0。
-- **証跡**：両OSCI、新規テストIDを実Job logで確認。
-- **Done means**：root外・symlink差替え・realpath不能の3負例が両OSでPASSし、既存D01–D20が退行なし。
+  - A-01b `../outside/x.md` は open時に `outside-authorized-root` で拒否。
+  - A-01b2 root外へのDraftは `conflict/outside-authorized-root`、書込み0・File作成0。
+  - A-01c open後にdocument pathの親を別dirへのlinkへ差替え→saveは `conflict/resolved-path-changed`、書込み0。
+  - A-01d realpath取得不能は `indeterminate/preflight-resolve-failed`、書込み0。
+  - A-01e root未存在/非directoryは typed error。
+  - A-01f 未作成targetは最も近い存在する親経由で解決（Draft事前認可）。
+  - A-01g Grant無しは従来動作＋`authorizationBasis: not-asserted-by-caller`。
+  - A-01h no-change saveもGrantを再評価（root外では `target-outside-authorized-root`・書込み0）。**並び順の事実**：要求pathが消えている場合は read fact として `target-missing-before-save` を優先する。
+  - A-01i root内Draftは作成され、既存は上書きしない。
+- **証跡**：両OSCI、新規テストIDを実Job logで確認（A-01 10/10、fail 0）。
+- **Done means**：root外・symlink差替え・realpath不能・no-change時のroot外の各負例が両OSでPASSし、既存D01–D20が退行なし。
 - **非目標**：OS権限モデル全体・ACL・ネットワーク認可。**やらないこと**：root判定を「見た目のパス文字列」で済ませない（realpathを見る）。
 
 ### A-02 部分候補の Recovery 操作
 
+- **状態：実装済み（A-02a〜e、8 tests、両OS CI green）。**
+- **成果物**：`src/g2-recovery.cjs`／`test/g2-recovery.test.cjs`／`sho-edit recover`。
 - **目的**：`needs-reconciliation` で残った `*.sho-tmp-*` を、人間が **inspect / recover（別名採用）/ discard** できる明示操作にする。自動削除・自動再試行は作らない。
 - **触るファイル**：`src/g2-document.cjs`（または新規 `src/g2-recovery.cjs`）、`bin/sho-edit.cjs`（`recover` サブコマンド）、テスト。
 - **最小実装**：`inspectCandidate(path)`（byte/digest/完全性）、`adoptCandidateAs({ candidatePath, targetPath })`（**新規のみ**・既存拒否）、`discardCandidate({ candidatePath, confirm: true })`（明示確認フラグ無しなら拒否）。
