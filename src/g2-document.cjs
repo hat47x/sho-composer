@@ -301,6 +301,10 @@ class DocumentSession {
 
   // Explicit raw byte span edit. The caller MUST resolve the span itself; no
   // parser line/ordinal is promoted to a byte span here.
+  //
+  // UTF-8 scalar boundaries are only enforced when the document has an exact
+  // UTF-8 text view. A document that is not strict UTF-8 can still be kept and
+  // edited byte-exactly: an unparsable document must not become unsavable.
   spliceBytes({ startByte, endByte, bytes, expectedBytes = null }) {
     this._assertOpen();
     if (!Buffer.isBuffer(bytes)) {
@@ -319,12 +323,14 @@ class DocumentSession {
         throw new DocumentError('fragment-mismatch', 'Raw bytes at the span differ');
       }
     }
-    // Validate scalar boundaries, not only the whole document.
-    decodeStrict(this._bytes);
-    decodeStrict(this._bytes.subarray(0, startByte));
-    decodeStrict(this._bytes.subarray(startByte, endByte));
-    decodeStrict(this._bytes.subarray(endByte));
-    decodeStrict(bytes);
+    if (this.textMode === 'utf-8-exact') {
+      // Validate scalar boundaries, not only the whole document.
+      decodeStrict(this._bytes);
+      decodeStrict(this._bytes.subarray(0, startByte));
+      decodeStrict(this._bytes.subarray(startByte, endByte));
+      decodeStrict(this._bytes.subarray(endByte));
+      decodeStrict(bytes);
+    }
     const size = this._bytes.length - (endByte - startByte) + bytes.length;
     if (!Number.isSafeInteger(size) || size > this.maxBytes) {
       throw new DocumentError('output-too-large',
@@ -333,7 +339,7 @@ class DocumentSession {
     const candidate = Buffer.concat([
       this._bytes.subarray(0, startByte), bytes, this._bytes.subarray(endByte)
     ], size);
-    decodeStrict(candidate);
+    if (this.textMode === 'utf-8-exact') decodeStrict(candidate);
     this._applyCandidate(candidate);
     return {
       kind: 'sho-g2-buffer-edit',
@@ -347,6 +353,9 @@ class DocumentSession {
   }
 
   // Editor UTF-16 selection -> exact raw byte span -> buffer edit.
+  // `bomView` records what the editor actually displayed: 'preserve' keeps the
+  // BOM code point inside the view, 'strip-one' means the editor does not show
+  // it. The document bytes are never rewritten to match the view.
   splice({ startUtf16, endUtf16, text, bomView = 'preserve' }) {
     this._assertOpen();
     if (typeof text !== 'string') {
@@ -354,8 +363,9 @@ class DocumentSession {
     }
     const view = this.getText();
     const bomBytes = checkBomView(bomView, this._bytes);
-    const span = utf16SpanToByteSpan(view, startUtf16, endUtf16);
-    const selected = view.slice(startUtf16, endUtf16);
+    const editorView = bomBytes ? view.slice(1) : view;
+    const span = utf16SpanToByteSpan(editorView, startUtf16, endUtf16);
+    const selected = editorView.slice(startUtf16, endUtf16);
     return this.spliceBytes({
       startByte: span.startByte + bomBytes,
       endByte: span.endByte + bomBytes,

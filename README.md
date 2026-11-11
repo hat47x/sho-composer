@@ -5,6 +5,112 @@ The G1b read-only Research Index CLI is **present on main**, as tracked in
 It is a minimal headless Markdown link index, **not** a finished Composer,
 Editor, Writer, or broadly accepted public API. Original source bytes are authoritative.
 
+## G2 authoring candidate (one document, raw bytes)
+
+A **first, narrow G2 slice** is on this branch: `src/g2-document.cjs`,
+`src/g2-references.cjs` and `bin/sho-edit.cjs` open **one** local Markdown
+document, keep the author's raw bytes as the editing source of truth, save it,
+close it and reopen it. See
+[plan/design/SHO_G2_W2_DOCUMENT_SESSION_MIN_2026-11.md](plan/design/SHO_G2_W2_DOCUMENT_SESSION_MIN_2026-11.md).
+
+```bash
+node bin/sho-edit.cjs open note.md
+node bin/sho-edit.cjs replace note.md --old "旧" --new "新"
+node bin/sho-edit.cjs noop note.md
+node bin/sho-edit.cjs references note.md --root .
+node bin/sho-edit.cjs acquire note.md --ordinal 1 --root .
+node bin/sho-edit.cjs verify note.md --expect-sha <hex>
+```
+
+What this demonstrates, and what it does **not**:
+
+- Markdown raw bytes stay authoritative. Incomplete Markdown, undefined
+  references, BOM, CRLF/LF/CR mixes, unknown fences, HTML comments and a
+  missing final newline survive a save byte-for-byte. Nothing is reformatted,
+  completed or regenerated on the editing path.
+- A no-change save performs **zero physical writes** (no write open, no
+  temporary file, no rename).
+- Disk revision, the in-edit dirty buffer and the post-save revision are kept
+  apart, and `revision` stays `'unknown'` because no Storage version/fence/CAS
+  exists yet.
+- An external editor's concurrent change is detected before publication and
+  the save is **refused without writing**; A→B→A on the same inode is still
+  undetectable and is not claimed as unchanged history.
+- A failed save never silently rolls back: partial candidates are reported as
+  `needs-reconciliation` with their retained path.
+- References keep intended source, nominal resolved target, fetched bytes,
+  declared/observed fingerprints and review currency in separate fields.
+  Acquisition is **explicit and bounded only**; heavy sources (Excel, PDF, web
+  pages) are stubs that never expand while editing, and a lost reference never
+  blocks saving the working document.
+
+This is **not** an Editor host, a Storage transaction, an atomic/durable
+publish guarantee, crash recovery, a reference resolver for MMI/TEI/OKF, an
+external delivery path, or Owner acceptance. TEI Studio integration and
+external AI connections are deliberately **not** part of this slice
+([SHO #19](https://github.com/hat47x/sho-composer/issues/19),
+[SHO #20](https://github.com/hat47x/sho-composer/issues/20)).
+
+The Ubuntu and Windows CI jobs for this slice pass with zero failures at the
+recorded commit (Reader regression 21/22 and 20/22 pass with OS-specific
+skips, document session 20/20 and 19/20, reference register 13/13, authoring
+CLI 14/14 on Ubuntu and 13/14 on Windows, where the single skip is the
+conditional `dev/ino` case C11). A green job is **not** product acceptance or
+Owner approval.
+
+### Continuing the work
+
+The ordered execution tickets for the remaining G2-W2 items (Root/Grant
+authorization, candidate recovery, relative-link preflight, Occurrence
+identity), G3 Storage (version fence, atomic publish, Vault) and the Editor
+host are in
+[plan/design/SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md](plan/design/SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md),
+each with its independent expected result, required evidence and stop line.
+
+Fault injection for the CLI is available without touching product code:
+
+```bash
+SHO_TEST_HOOK=conflict-content SHO_TEST_TARGET=$PWD/note.md \
+  node --require test/helpers/cli-io-hook.cjs bin/sho-edit.cjs replace note.md \
+  --old "旧" --new "新"
+```
+
+## G3 SUI round trip (candidate, no AI required)
+
+The first SHO ↔ [SUI Sensemaking](https://github.com/hat47x/sui-sensemaking)
+round trip is on main. A Markdown selection in SHO becomes a closed handoff
+envelope (`sho.sui.selection/v1`), SUI turns it into a structure draft and a
+loss-bearing Markdown outline candidate (`sui.sho.outline-candidate/v1`), and
+SHO receives that candidate as a **separate draft** or as an **explicit patch**
+after the author has seen the difference. Nothing is applied automatically.
+SHO's writing, saving and reopening keep working with SUI absent, offline or
+with AI turned off, and no network call exists in either direction.
+
+- `src/sui-handoff-common.cjs`, `src/sui-selection.cjs` and
+  `src/sui-candidate.cjs` hold the envelope contracts, the closed disclosure
+  scope and the adoption rules. The candidate payload is re-hashed instead of
+  trusted, a non-empty loss manifest is required, and a candidate built from an
+  older document revision is refused with **no write**.
+- `scripts/sui-sho-roundtrip-p0.cjs` runs one real round trip between the two
+  checkouts into a single ephemeral directory and prints a JSON receipt.
+  `test/sui-roundtrip.test.cjs` is the same attempt as an opt-in test that
+  **skips** in ordinary CI, and the runbook is
+  [docs/sui-sho-roundtrip-trial-2026-11.md](docs/sui-sho-roundtrip-trial-2026-11.md).
+
+What this does **not** establish: SUI's undisclosed cards, island titles, hold
+state and source references are never reconstructed on the SHO side. The loss
+manifest states what a projection cannot carry — Canvas coordinates, the
+candidate tree, multiple island membership, non-hierarchical relations,
+contradictions, holds, unresolved items and unverified sources — instead of
+flattening them into parent-child headings. `revision` stays `'unknown'`, so an
+A→B→A rewrite of the source document is undetectable and is reported as such.
+Product UI, external delivery, Owner meaning acceptance and the TEI connection
+are **not** part of this slice
+([SHO #19](https://github.com/hat47x/sho-composer/issues/19),
+[#31](https://github.com/hat47x/sho-composer/issues/31),
+[#32](https://github.com/hat47x/sho-composer/issues/32),
+[#33](https://github.com/hat47x/sho-composer/issues/33)).
+
 ## Reproduce
 
 Node.js 22 or later:
@@ -77,21 +183,23 @@ synthetic test fixtures, never to an author's Markdown file.
   SHA + file identity; W20 records unavailable identity as unknown.
   These are test-only Source/Output checks, not a Storage version fence. No-op Copy may write; No-op Save must
   separately demonstrate **zero physical writes**.
-- **TEI受理済みモデルの文書Draft消費側**（2026-11-11、branch
-  `feat/tei-document-draft-core-20261111`）。`tei model document-draft` が作る
-  派生Projectionを `src/document-draft.cjs` で開き、`bin/sho-doc.cjs` の
-  `open` / `save` / `resume` で編集・保存・再開する。契約の正本はTEI repository の
+- **TEI受理済みモデルの文書Draft消費側**（2026-11-11）。`tei model document-draft`
+  が作る派生Projectionを `src/document-draft.cjs` で開き、`bin/sho-doc.cjs` の
+  `open` / `save` / `resume` で編集・保存・再開する。保存の中核は上記G2 sliceの
+  `src/g2-document.cjs` をそのまま再利用する（第二実装を作らない）。契約の正本はTEI
+  repository の
   [TEI_SHO_DOCUMENT_DRAFT_INTEGRATION_2026-11.md](https://github.com/hat47x/tei-platform/blob/main/plan/design/TEI_SHO_DOCUMENT_DRAFT_INTEGRATION_2026-11.md)
   に置き、このrepositoryには複製しない。**保存はTEIモデルへの取込み成功でも
-  Accepted Meaningの更新成功でもない**。生成Occurrenceはマーカーで囲み、著者領域と
+  Accepted Meaningの更新成功でもない**（Receiptは`claims.teiModelIngested: false`を
+  常設で持つ）。生成Occurrenceは`<!-- sho:occurrence ... -->`マーカーで囲み、著者領域と
   分離する。著者が生成領域を編集した場合は `authorEditedGeneratedBlock` として
-  報告し、修復しない。引用OccurrenceはSource identity・Revisionを記録するだけで、
-  取得・検証・relinkはしない（`recorded-not-resolved`）。17の独立試験と、TEI実CLIとの
-  相互実証（合成Workspace・同一端末）がある。TEI Studioからの実組込みは未実証。
-- `src/g2-document.cjs` は保存の中核（raw byte忠実・BOM/EOL/未知構文の保存・
-  競合検出時の上書き拒除・readback検証）で、上記Draft消費側と今後のEditorが共有する。
-  作業領域に未commitで存在していたファイルを引き継いだもの。独立したEditor保存の
-  受入（[SHO #4](https://github.com/hat47x/sho-composer/issues/4)）は別資格。
+  報告し、修復しない。Occurrence全体の削除は文書冒頭のマーカー一覧で検出する。
+  引用OccurrenceはSource identity・Revision・rangeを**記録**するだけで、取得・検証・
+  relinkはしない（`recorded-not-resolved`）。これは `src/g2-references.cjs` の
+  引用Register（意図したSource・名目解決先・取得byte・宣言/観測fingerprint・Review
+  現在性を別欄で持つ）とは別のモードであり、Registerの代替ではない。
+  17の独立試験と、TEI実CLIとの相互実証（合成Workspace・同一端末）がある。
+  TEI Studioからの実組込みは未実証で、現状の部品境界はCLIのみ。
 - [Draft PR #27](https://github.com/hat47x/sho-composer/pull/27)
   confirms a **private SHO-owned K1R CI** can read four actual public
   synthetic TEI Markdown files at fixed pins, with raw-byte and parser-scope
@@ -101,6 +209,9 @@ synthetic test fixtures, never to an author's Markdown file.
   is merged for fixed-fixture tests; the actual Producer→same-file→CLI **H1**
   was **SKIPPED** in recorded ordinary CI. SUI projection byte equality is not
   Source identity, TEI Meaning, or an external delivery receipt.
+- The reverse direction, **SHO→SUI→SHO**, is covered by the G3 round trip
+  above. Its opt-in test is skipped in ordinary CI, so a green job is not
+  evidence that the cross-repository attempt ran.
 - [SHO #20](https://github.com/hat47x/sho-composer/issues/20) treats
   external storage/transport Providers as **optional future integrations**,
   never a requirement for local Markdown read/edit. [TEI #3394](https://github.com/hat47x/tei-platform/issues/3394)
