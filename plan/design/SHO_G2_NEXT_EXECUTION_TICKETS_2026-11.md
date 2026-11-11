@@ -1,0 +1,204 @@
+# SHO G2→G3→Editor Host：後続実装の実行チケット（2026-11-11）
+
+**Draft・Owner未受理。** 本文書は [PR #30](https://github.com/hat47x/sho-composer/pull/30) の初版G2（一文書のRaw Draft保存・再開・競合検出・引用Register）の**次の作業を、後続の実装者が順番に消化できる形**にした実行チケットである。新しいGate名・第二正本・共通Host/Registryは作らない。各チケットのOwnerは既存Issue（[#2](https://github.com/hat47x/sho-composer/issues/2)／[#4](https://github.com/hat47x/sho-composer/issues/4)／[#19](https://github.com/hat47x/sho-composer/issues/19)／[#20](https://github.com/hat47x/sho-composer/issues/20)）。
+
+## 0. 現在地（このチケット群の前提）
+
+| 既に実装済み（PR #30） | まだ無いもの |
+| --- | --- |
+| 一文書のopen→edit→save→close→再開（raw bytes正本） | Editor Host（VS Code/デスクトップUI） |
+| no-op Saveの物理write 0 | 永続Occurrence ID・Document Identity |
+| 外部同時変更の検出と書込み拒否 | Storage版/fence/CAS・原子的公開・耐久性 |
+| 保存失敗の `needs-reconciliation`（部分候補を保持） | 部分候補の recover/inspect/discard 操作 |
+| 引用Register（意図／名目解決先／取得Byte列／Fingerprint／Review） | MMI/TEI/OKF参照Resolver・意味査読 |
+| CLI経易の障害注入（`test/helpers/cli-io-hook.cjs`） | Root/Grant/realpath認可 |
+| 明示的な別Draft保存（`saveDraftAs`） | 相対リンク再資格化の実Preflight（製品側） |
+
+**証跡の型**：各チケットの「完了」は、**exact HEAD の GitHub Actions（Ubuntu/Windows）が success で、実Job logの `# tests/# pass/# fail/# skipped` を読めること**をもって主張する。ローカルPASS・1OS成功・過去のCI成功は現在の資格にしない。
+
+## 1. 利用できる既存ツール（次実装者はこれを使う）
+
+| ツール | 用途 | 使い方 |
+| --- | --- | --- |
+| `src/g2-document.cjs` | 文書Session。`io` 注入で全FS操作を観測/差し替え可能 | `openDocument({ path, io })` |
+| `src/g2-references.cjs` | 引用Register | `createReferenceRegister({ root, fetcher })` |
+| `bin/sho-edit.cjs` | 実CLI。exit 0/2/3/4/5 | `node bin/sho-edit.cjs replace doc --old X --new Y` |
+| `test/helpers/cli-io-hook.cjs` | **CLIプロセス内へ競合・部分書込・rename失敗を注入** | `node --require test/helpers/cli-io-hook.cjs bin/sho-edit.cjs ...` と `SHO_TEST_HOOK`／`SHO_TEST_TARGET` |
+| `experiments/g2_byte_patch/plan.cjs` | 純粋byte Patch Planner（test-only） | Planner単体の負例に使う |
+| `experiments/e0_editor_map/map.cjs` | Editor UTF-16選択→raw byte span（test-only） | Editor接続前に再度確認 |
+
+---
+
+## 2. Track A：G2-W2 完成（Owner：[#4](https://github.com/hat47x/sho-composer/issues/4)）
+
+### A-01 Root/Grant/realpath認可の導入（W2-N前提）
+
+- **目的**：`save`／`saveDraftAs` の前に、**許可Root・resolved realpath・symlink race**を検査し、root外・未認可パスを書込み前に拒否する。
+- **依存**：なし（最初にやる）。
+- **触るファイル**：`src/g2-document.cjs`（preflight拡張）、`test/g2-document.test.cjs`。
+- **最小実装**：`openDocument({ authorizedRoot })` を追加。open時とsave前に `fs.realpathSync` で実解決先を取得し、(a) root外、(b) open時点とsave時点でrealpath不一致、(c) 親directoryがsymlinkで別rootへ逸脱、を区別。`status: 'conflict'`／`'indeterminate'` と `reason` を返す。**root未指定時の既定は「認可済みroot無し＝保存しない」か「cwdのみ」かはOwner判断（提案：明示root必須、未指定は `authorization-missing` で拒否）**。
+- **独立Expected**：
+  - A-01a root内の通常documentは保存成功（従来D01と同一）。
+  - A-01b `../outside/x.md` は `conflict/outside-authorized-root`、書込み0。
+  - A-01c open後にdocument pathの親を別rootへのsymlinkへ差替え→saveは `conflict/resolved-path-changed`、書込み0。
+  - A-01d realpath取得不能（削除済み等）は `indeterminate/preflight-resolve-failed`、書込み0。
+- **証跡**：両OSCI、新規テストIDを実Job logで確認。
+- **Done means**：root外・symlink差替え・realpath不能の3負例が両OSでPASSし、既存D01–D20が退行なし。
+- **非目標**：OS権限モデル全体・ACL・ネットワーク認可。**やらないこと**：root判定を「見た目のパス文字列」で済ませない（realpathを見る）。
+
+### A-02 部分候補の Recovery 操作
+
+- **目的**：`needs-reconciliation` で残った `*.sho-tmp-*` を、人間が **inspect / recover（別名採用）/ discard** できる明示操作にする。自動削除・自動再試行は作らない。
+- **触るファイル**：`src/g2-document.cjs`（または新規 `src/g2-recovery.cjs`）、`bin/sho-edit.cjs`（`recover` サブコマンド）、テスト。
+- **最小実装**：`inspectCandidate(path)`（byte/digest/完全性）、`adoptCandidateAs({ candidatePath, targetPath })`（**新規のみ**・既存拒否）、`discardCandidate({ candidatePath, confirm: true })`（明示確認フラグ無しなら拒否）。
+- **独立Expected**：
+  - A-02a 部分候補は `inspect` で digest/byteLength/「完全でない」が判る。
+  - A-02b `adoptCandidateAs` は既存targetを**上書きしない**。
+  - A-02c `discardCandidate` は confirm 無しで拒否。confirm ありで削除し、削除済みを記録。
+  - A-02d adopt後に `verify` で実disk読取が一致。
+- **Done means**：D06–D08で残した候補を、人の明示操作だけで採用/破棄できる。
+- **非目標**：GUI・Undo履歴・復元の自動判定。
+
+### A-03 相対リンク影響の製品Preflight（W2-N）
+
+- **目的**：`saveDraftAs` 実行前に、**同じraw bytesでも移動先Directoryで相対hrefの名目参照先が変わる**ことを利用者へ提示する（[Draft #28](https://github.com/hat47x/sho-composer/pull/28) のSAS-01〜11を製品経路へ）。
+- **触るファイル**：`src/g2-references.cjs`（`nominalRelocationImpact` 追加）、`bin/sho-edit.cjs`（`draft` に `--preview-links`）。
+- **最小実装**：`experiments/g2_saveas_preflight/relocation.cjs` の `classifyHref` を**製品側へ移設**（test-only実験はそのまま残す）。実Fileは開かない。`requires-review` を提示し、自動修復はしない。
+- **独立Expected**：
+  - A-03a `docs/a/report.md`→`drafts/b/report.md` で `./img/x.png` の名目参照先が変わる。
+  - A-03a' 同Directory別名なら名目参照先は同じでも **Document Identityは引継がない**と表示。
+  - A-03b `#fragment` は `requires-review`、外部URLは `unassessed`、root外/percent/queryは `unknown`。
+  - A-03c 原文SHA不変・Link文字列不変でも、上記提示が出る。
+- **Done means**：Save As候補表示に「 Raw一致／参照の現在資格は再審査／元Doc Review自動継承0」の3行が出る。
+- **非目標**：リンク修復の自動適用・OKF Concept ID移管・TEI/SUI意味の継承。
+
+### A-04 Occurrence/Document Identity の設計決定（Owner判断ゲート）
+
+- **目的**：永続Occurrence ID・Document Identity・版の持ち方を決める。**実装より先に決定が必要**（[#4](https://github.com/hat47x/sho-composer/issues/4) のOwner未決事項）。
+- **触るファイル**：設計ADR（`plan/design/`）。実装は決定後。
+- **最小実装**：候補を2〜3案（(a) sidecar JSONにcontent-addressed ID、(b) 記載位置のbyte spanを都度解決（ID無し）、(c) 外部Storageの版token）で比較し、**同一URL別掲載・MOVE/COPY・A→B→A・外部Editor往復**の各ケースで何が保証できるかの表を作る。
+- **独立Expected**：DV-SHO-01/02（[#4](https://github.com/hat47x/sho-composer/issues/4#issuecomment-6572500749)）の「出現同一性」を、各案がどこまで満たすかを明記。
+- **Done means**：Ownerが1案を採用し、それがADRとして残る。**採用前に永続IDを実装しない。**
+- **非目標**：共通Registry・中央IDサービス。
+
+### A-05 CLI競合注入の常設化（本PRで実施済み→維持）
+
+- `test/helpers/cli-io-hook.cjs` と C10–C14 を**常設**する。以降のWriter変更では、このフックで「CLI経由の競合・部分書込・rename失敗」を毎回確認する。
+- **Done means**：CIに含まれ、後続PRで退行させない。
+
+---
+
+## 3. Track B：G3 Storage（Owner：[#20](https://github.com/hat47x/sho-composer/issues/20)）
+
+### B-01 版token/fenceの導入（条件付き更新）
+
+- **目的**：W2-E1（既存文書の明示差分Save）を、**Storageが供給する版**で条件付き更新する。版が無い環境では従来通り**上書きせず別Draft**。
+- **触るファイル**：`src/g2-document.cjs`（`save({ expectedRevision })`）、`src/g2-storage.cjs`（新規・最小）、テスト。
+- **最小実装**：Storage adapter interface（`readRevision()`／`conditionalWrite(revision, bytes)`）を1つだけ作り、ローカルFS実装（mtime+digest+identityの合成token、**保証できないことを明記**）と、将来の実Storage実装を分ける。`revision: 'unknown'` を、tokenが得られた場合のみ具体値に置換する。
+- **独立Expected**：
+  - B-01a 版token一致→保存成功。
+  - B-01b 版token不一致→ `conflict/revision-fence-rejected`、書込み0。
+  - B-01c token不明→ `indeterminate/revision-unknown`、書込み0（**推測で上書きしない**）。
+  - B-01d A→B→Aは依然検出できないことを `coverage.abaRewriteDetected=false` で明示。
+- **Done means**：条件付き更新の3状態（成功/競合/不明）が両OSで区別される。
+- **非目標**：分散Tx・第二Storage正本・独自DB。
+
+### B-02 原子的公開と耐久性の限界測定
+
+- **目的**：temp書込→fsync→rename→directory fsyncの**実際の到達点**をOS別に記録し、保証できない部分を `coverage` に残す。
+- **独立Expected**：B-02a rename前中断で元File不変・候補残存。B-02b rename後・readback前中断で `needs-reconciliation`。B-02c directory fsync非対応OSでは `unsupported` を記録（成功としない）。B-02d クラッシュ相当（プロセスkill）後の部分Fileを `inspect` で判定できる。
+- **Done means**：B-01と合わせて「atomic replaceは保証しない」ことをReceiptが常に言う。
+
+### B-03 Vault/同期・Obsidian相互運用（F0→F1）
+
+- **目的**：SHO↔他Editor往復、同期フォルダ、Obsidian wikilink/embedの原文保持。
+- **独立Expected**：PV-01〜PV-11（[#20](https://github.com/hat47x/sho-composer/issues/20)）をそのままテストIDとして実装。特にPV-03（他Editor変更時に無言上書き0）はA-01/B-01と結合。
+- **Done means**：F0の固定文書往復が両OSでPASS。F1/F2は別資格。
+
+---
+
+## 4. Track C：Editor Host（Owner：[#2](https://github.com/hat47x/sho-composer/issues/2)／[#19](https://github.com/hat47x/sho-composer/issues/19)）
+
+### C-01 実Editor選択→raw byte spanの接続（E0-V）
+
+- **目的**：実Editor（まずVS Code）の `uri/version/isDirty/selection/offsetAt/positionAt` を取得し、**Editor全文が原文raw bytesと厳密同値な場合だけ** `experiments/e0_editor_map/map.cjs` の変換でbyte spanを作り、`src/g2-document.cjs` の `splice` へ渡す。
+- **触るファイル**：Editor extension（新規）＋`src/g2-document.cjs` は変更不要（APIが既に `splice({startUtf16,endUtf16,text,bomView})` を提供）。
+- **独立Expected**：E01〜E17（[E0設計](plan/design/SHO_E0_EDITOR_SELECTION_UTF16_TO_SOURCE_BYTES_2026-11.md)）を実Editorで再実行。dirty buffer・旧SHA・正規化ズレ・surrogate splitは拒否。
+- **Done means**：実VS Codeで「選択→局所編集→保存→再Open」が通り、非対象byteが不変。
+- **非目標**：独自Webview・共通State Engine（実測で不足が判明するまで必須化しない）。
+
+### C-02 dirty buffer・autosave方針（Owner判断）
+
+- **目的**：未保存bufferの扱いを決める。現状はclose/クラッシュで失われる（明示済み）。
+- **最小実装（判断後の選択肢）**：(a) autosave無し＋復元なし（現状）、(b) 明示「下書き保存」で `saveDraftAs`、(c) 一定時間後の自動別Draft。**勝手に(b)/(c)を増やさない。**
+- **独立Expected**：ED-05（IME未確定中にIndex/Diagnostic後着）を、Editorの世代固定で検証。
+- **Done means**：Ownerが方針を決め、実装がそれに一致する。
+
+### C-03 執筆Benchmark（基線）
+
+- **目的**：冷起動/復帰、キー入力→表示p50/p95、IME破損・Undo逸脱、スクロール、メモリ/CPU、オフライン、参照クリック後遅延、保存後原byte、二製品文書同等性を**同一マシン・固定テキスト・固定Plugin構成**で測る。目標閾値は基線後にOwner決定（未測定のms値を性能証拠にしない）。
+- **Done means**：基線数値と測定条件が文書化される。**数値の目標値を先に決めない。**
+
+### C-04 重い参照の明示Preview
+
+- **目的**：Excel/PDF/Webの **scope・timeout・cache・失敗状態**を明示操作で表示。編集Hot Pathは不変。
+- **独立Expected**：ED-03（大Excel1件・Web 100件・画像未取得で文字入力時の外部読取0）、ED-04（offline/timeout時に編集・保存可能）、PV-12（後着Previewを現行Revisionへ昇格しない）。
+- **Done means**：Preview失敗が原Markdown保存の失敗と別表示される。
+
+---
+
+## 5. Track D：引用・出典（Owner：[#4](https://github.com/hat47x/sho-composer/issues/4)／MMI/TEI各Owner）
+
+### D-01 MMI `![[...]]` の明示Adapter（任意・MMI Owner）
+
+- **目的**：MMI Notation v1の範囲指定を、**明示acquire**でMMI側の既存Reader/CLIに委譲して解釈する。SHO側に第二Resolverを作らない。
+- **独立Expected**：D-01a `![[./data/x.csv#Sheet1|A1:G5?header=first]]` は `unknown-syntax` のまま（Adapter未接続）。D-01b Adapter接続後はMMIが返した実byte/digestを `fetch` に記録。D-01c MMI不在でも通常Markdown編集に影響なし。
+- **Done means**：SHO単独（MMI無し）で全文書の編集・保存が継続することをD-01aで維持。
+
+### D-02 Review現在性の運用
+
+- **目的**：`current`/`stale`/`withdrawn` の業務条件（誰が・何を以て・いつ失効するか）を決める。
+- **独立Expected**：R07（stale化・withdrawn sticky）は実装済み。運用条件はOwner判断。
+- **Done means**：条件が文書化され、Registerの `basis`  field の運用規則になる。
+
+---
+
+## 6. Track E：外部連携（Owner：各製品。G2/G3完了を待つ）
+
+- **E-01 TEI Studio二Consumer（G4 C0）**：同じraw/Parser/Profileの独立read-only受領。Plugin OFFを既定とする。
+- **E-02 SUI→SHO実Producer H1（非Skip）**：同一Attemptで実File一往復。
+- **E-03 OKF K2共通Plugin二Consumer**：Required集合と実受領の照合。
+- **E-04 外部AI/Skill**：H2 Tool-onlyとH3 Skillの実ロード・実Tool呼出し比較。**生データ送信は許可・開示・Recipient Grantが揃うまで停止。**
+- これらは**G2-W2/G3の完了条件に含めない**。Reader/EditorのHot Pathに必須依存させない。
+
+---
+
+## 7. 全体の「完了」定義と停止線
+
+### G2（Writer）の完了＝
+
+1. A-01〜A-05が両OSCIでsuccess。
+2. no-op Save の物理write 0、局所Patchの非対象byte不変、外部同時変更の上書き0、別Process再Openの一致、保存失敗の要照合が**すべて独立Expectedとして残っている**。
+3. Occurrence/Document Identityの方針がADRとして決まっている（A-04）。
+
+### G3（Storage）の完了＝
+
+1. B-01〜B-03が両OSCIでsuccess。
+2. 版/fence/CAS・原子的公開・クラッシュRecovery・Vault同期の**保証できる部分とできない部分**がReceiptと文書の両方に残っている。
+
+### 常に守る停止線（全トラック共通）
+
+- **原文を勝手に整形・補完・正規化・再生成しない。** Save≠Format。
+- **推測で上書きしない。** 版・identity・rootが不明なら `unknown`／`indeterminate` を返す。
+- **A→B→A・同bytes別所在で旧Review・出典資格・Review適用を自動復権しない。**
+- **局所試験の成功を製品受入・Owner受理・完成へ昇格しない。** CI成功は「そのcommitの試験が再現された」ことのみ。
+- **新しい共通Host/Registry/第二正本/万能CST/恒久Schemaを先行導入しない。** 必要な実契約が測定されてから決める。
+- **非公開path/count/添付byteをエラー・ログ・外部出力へ漏らさない。**
+
+## 8. 最初の3手（次実装者が最初にやること）
+
+1. **A-01**（Root/Grant/realpath）— 他のWriterチケットの前提。目安：`src/g2-document.cjs` のpreflight拡張＋新規4テスト。
+2. **A-02**（Recovery操作）— D06–D08で生まれた部分候補を放置しないために必要。
+3. **A-03**（相対リンク影響Preflight）— Draft #28の製品移植。A-01のroot判定を再利用できる。
+
+B/C/DはA-01の認可モデルに依存するため、A-01のADR（認可の型）を先に固めること。

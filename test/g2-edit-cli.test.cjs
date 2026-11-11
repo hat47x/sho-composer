@@ -10,13 +10,27 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { sha256Hex } = require('../src/g2-document.cjs');
+const { sha256Hex, openDocument } = require('../src/g2-document.cjs');
 
 const CLI = path.resolve(__dirname, '../bin/sho-edit.cjs');
+const HOOK = path.resolve(__dirname, 'helpers/cli-io-hook.cjs');
 const utf8 = str => Buffer.from(str, 'utf8');
 
 function run(args) {
   const result = spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+// Runs the real CLI with the test-only fs preload so that a concurrent
+// external editor, a partial write or a failed rename can be injected at the
+// exact moment the CLI reaches it. The product code has no test hook.
+function runWithHook(hook, doc, args) {
+  const result = spawnSync(process.execPath, [
+    '--require', HOOK, CLI, ...args
+  ], {
+    encoding: 'utf8',
+    env: { ...process.env, SHO_TEST_HOOK: hook, SHO_TEST_TARGET: doc }
+  });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -214,4 +228,85 @@ test('C09 usage and typed input errors are distinct from IO failures', t => {
   const unknown = run(['frobnicate', doc]);
   assert.equal(unknown.status, 2);
   assert.equal(JSON.parse(unknown.stderr).error, 'usage');
+});
+
+// ---- Fault injection through the CLI process boundary --------------------
+// These cover the same negatives as D03/D05/D06, but through the real CLI, so
+// that a future Editor host that shells out to the CLI inherits the contract.
+
+test('C10 the CLI refuses to overwrite an externally changed document', t => {
+  const { doc, root } = setup(t, draft);
+  const external = utf8('外部エディターによる同時変更\n');
+  const result = runWithHook('conflict-content', doc,
+    ['replace', doc, '--old', 'digraph { a -> b }', '--new', 'digraph { a -> c }']);
+  assert.equal(result.status, 3, result.stderr);
+  const receipt = JSON.parse(result.stdout).receipt;
+  assert.equal(receipt.status, 'conflict');
+  assert.equal(receipt.reason, 'source-changed-since-open');
+  assert.equal(receipt.effect, 'no-write');
+  assert.equal(receipt.writeCount, 0);
+  assert.equal(fs.readFileSync(doc).equals(external), true);
+  assert.deepEqual(fs.readdirSync(root).filter(n => n.includes('.sho-tmp-')), []);
+});
+
+test('C11 the CLI refuses to publish over a rebound identical-byte path', t => {
+  const { doc, root } = setup(t, draft);
+  // Identity of the file the CLI will open, captured before the hook rebinds
+  // the path to a different regular file with the same bytes.
+  const opened = fs.statSync(doc);
+  const result = runWithHook('conflict-identity', doc,
+    ['replace', doc, '--old', 'digraph { a -> b }', '--new', 'digraph { a -> c }']);
+  const current = fs.statSync(doc);
+  const distinguishable = Number.isSafeInteger(opened.ino) && opened.ino > 0 &&
+    Number.isSafeInteger(current.ino) && current.ino > 0 &&
+    (opened.dev !== current.dev || opened.ino !== current.ino);
+  if (!distinguishable) {
+    t.skip('This filesystem does not expose distinguishable stable dev/ino for this case');
+    return;
+  }
+  assert.equal(result.status, 3, result.stderr);
+  const receipt = JSON.parse(result.stdout).receipt;
+  assert.equal(receipt.status, 'conflict');
+  assert.equal(receipt.reason, 'source-file-identity-changed');
+  assert.equal(receipt.effect, 'no-write');
+  assert.equal(fs.readFileSync(doc).equals(utf8(draft)), true);
+  assert.equal(fs.readFileSync(doc + '.previous-inode').equals(utf8(draft)), true);
+  assert.deepEqual(fs.readdirSync(root).filter(n => n.includes('.sho-tmp-')), []);
+});
+
+test('C12 a partial write through the CLI keeps the candidate for reconciliation', t => {
+  const { doc, root } = setup(t, draft);
+  const result = runWithHook('partial-write', doc,
+    ['replace', doc, '--old', 'digraph { a -> b }', '--new', 'digraph { a -> c }']);
+  assert.equal(result.status, 4, result.stderr);
+  const receipt = JSON.parse(result.stdout).receipt;
+  assert.equal(receipt.status, 'needs-reconciliation');
+  assert.equal(receipt.effect, 'candidate-file-may-exist');
+  assert.equal(receipt.errorCode, 'EIO');
+  assert.equal(typeof receipt.candidatePath, 'string');
+  assert.equal(fs.readFileSync(doc).equals(utf8(draft)), true);
+  assert.equal(fs.readFileSync(receipt.candidatePath).length, 11);
+  // The candidate is reported, never deleted or promoted.
+  assert.equal(fs.readdirSync(root).includes(path.basename(receipt.candidatePath)), true);
+});
+
+test('C13 a failed publish rename through the CLI keeps the candidate and the source', t => {
+  const { doc } = setup(t, draft);
+  const result = runWithHook('rename-fail', doc,
+    ['replace', doc, '--old', 'digraph { a -> b }', '--new', 'digraph { a -> c }']);
+  assert.equal(result.status, 4, result.stderr);
+  const receipt = JSON.parse(result.stdout).receipt;
+  assert.equal(receipt.status, 'needs-reconciliation');
+  assert.equal(receipt.failedStage, 'publish-rename');
+  assert.equal(receipt.errorCode, 'EACCES');
+  assert.equal(fs.existsSync(receipt.candidatePath), true);
+  assert.equal(fs.readFileSync(doc).equals(utf8(draft)), true);
+});
+
+test('C14 the CLI hook stays inactive without its environment variable', t => {
+  const { doc } = setup(t, draft);
+  const plain = run(['replace', doc, '--old', 'digraph { a -> b }', '--new', 'digraph { a -> c }']);
+  assert.equal(plain.status, 0, plain.stderr);
+  const expected = utf8(draft.replace('digraph { a -> b }', 'digraph { a -> c }'));
+  assert.equal(fs.readFileSync(doc).equals(expected), true);
 });

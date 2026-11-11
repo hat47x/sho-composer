@@ -79,9 +79,18 @@ Ubuntu・Windowsとも **completed/success**、fail 0。
 
 ## 6. 判断を要する提案（Issueへ分離）
 
+後続実装の実行チケット（A-01〜A-05／B-01〜B-03／C-01〜C-04／D-01〜D-02／E-01〜E-04、各々の独立Expected・証跡・Done means・非目標）は
+[SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md](SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md) に整理した。**最初の3手はA-01（Root/Grant/realpath認可）→A-02（部分候補のRecovery操作）→A-03（相対リンク影響の製品Preflight）**。
+
 - **Editor高度化**（CodeMirror 6/ProseMirrorのA/B、IME・Undo・選択変換、dirty bufferの自動保存方針）→ [#2](https://github.com/hat47x/sho-composer/issues/2)／[#19](https://github.com/hat47x/sho-composer/issues/19)
 - **Storage/競合の強保証**（版token・fence/CAS・部分File Recovery・Vault/Cloud）→ [#20](https://github.com/hat47x/sho-composer/issues/20)
 - **Writer受入の追加負例**（W2-N/E0/E1の独立Expected、CLI競合注入点）→ [#4](https://github.com/hat47x/sho-composer/issues/4)
 - **重い参照の明示Preview**（Excel/PDF/Webのscope・timeout・cache・失敗表示）→ [#19](https://github.com/hat47x/sho-composer/issues/19)／[#4](https://github.com/hat47x/sho-composer/issues/4)
+
+### 本PRで解決した未決事項（#4の質問A/Cに対する回答）
+
+- **CLI経由の競合注入点**：製品コードにフックを足さず、**test-onlyの `--require` preload**（`test/helpers/cli-io-hook.cjs`）で子プロセスの `node:fs` を差し替える方式を採用。`SHO_TEST_HOOK=conflict-content|conflict-identity|partial-write|rename-fail` と `SHO_TEST_TARGET` で作動し、未設定時は完全に無効（C14で確認）。C10〜C13がCLIプロセス境界からの競合・部分書込・rename失敗を検証する。
+- **no-op Saveの二重断定**：write回数0に加え **temp file 0件・mtime不変** も独立検証する（D02・C03）。
+- **引用Registerの副作用**：文書保存に副作用を要求しない（DCM-01準拠）。Registerの保存は任意Export/Import（R11）のみ。
 
 **Claim ceiling**：本実装は「一つのMarkdown文書を開き・編集し・保存し・閉じて・別Processで再開できる」ことと、「その経路で原文byte・BOM・改行・未定義参照を保ち、外部同時変更を検出して書込みを拒否し、保存失敗を要照合として報告できる」ことを示す。Editor完成・Storage保証・意味査読・納品・Owner受理は**示さない**。

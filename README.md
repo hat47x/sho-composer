@@ -53,8 +53,25 @@ external AI connections are deliberately **not** part of this slice
 
 The Ubuntu and Windows CI jobs for this slice pass with zero failures at the
 recorded commit (Reader regression 21/22 and 20/22 pass with OS-specific
-skips, document session 20/20 and 19/20, reference register 13/13, CLI 9/9).
+skips, document session 20/20 and 19/20, reference register 13/13, CLI 14/14).
 A green job is **not** product acceptance or Owner approval.
+
+### Continuing the work
+
+The ordered execution tickets for the remaining G2-W2 items (Root/Grant
+authorization, candidate recovery, relative-link preflight, Occurrence
+identity), G3 Storage (version fence, atomic publish, Vault) and the Editor
+host are in
+[plan/design/SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md](plan/design/SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md),
+each with its independent expected result, required evidence and stop line.
+
+Fault injection for the CLI is available without touching product code:
+
+```bash
+SHO_TEST_HOOK=conflict-content SHO_TEST_TARGET=$PWD/note.md \
+  node --require test/helpers/cli-io-hook.cjs bin/sho-edit.cjs replace note.md \
+  --old "旧" --new "新"
+```
 
 ## Reproduce
 
