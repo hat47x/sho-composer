@@ -1,0 +1,96 @@
+{
+  "scope": "synthetic-two-product-one-handoff",
+  "claim": "qualified-read-only-handoff-receipt",
+  "suiHead": "3f624cb6b6b7f64e19af98c72907dea2698177df",
+  "shoHead": "6d2d28b619a88fbdfaf6854d46821a1185ee0999",
+  "node": "24.19.0",
+  "platform": "win32",
+  "producer": {
+    "product": "sui-sensemaking",
+    "test": "src/export/handoff_context_emit.test.ts",
+    "checkout": "D:\\GIT\\hat47x\\.wt_sui_handoff"
+  },
+  "consumer": {
+    "product": "sho-composer",
+    "cli": "bin/sho-inspect.cjs handoff",
+    "checkout": "D:\\GIT\\hat47x\\.wt_sho_handoff"
+  },
+  "ticketSchema": "yi.handoff.context/v1",
+  "receiptSchema": "yi.handoff.receipt/v1",
+  "producerInputBlobs": {
+    "03_Implement/frontend/src/export/handoff_context_envelope.ts": "f714939202ee3f23be7dbca490d6d0b659da017e",
+    "03_Implement/frontend/src/export/handoff_context_envelope.test.ts": "13e20e8d09f14181807b30c1d192adfdb031b24c",
+    "03_Implement/frontend/src/export/handoff_context_emit.test.ts": "638f29cb62724cce50c59022d6b2c0c7074701da"
+  },
+  "payloadBytes": 354,
+  "payloadSha256": "sha256:7fd6fde2fbc4d9beaf9de14e8b8f4f5d70003cd2129f1502cdd7c73f50c171cd",
+  "actualConsumerRead": true,
+  "observations": [
+    {
+      "id": "producer-emit",
+      "ok": true,
+      "detail": "354 bytes, sha256:7fd6fde2fbc4d9beaf9de14e8b8f4f5d70003cd2129f1502cdd7c73f50c171cd"
+    },
+    {
+      "id": "consumer-receive",
+      "ok": true,
+      "detail": "parser 14.3.3, links 0, unresolved 3, obligations 2"
+    },
+    {
+      "id": "source-updated-after",
+      "ok": true,
+      "detail": "handoff-payload-size-mismatch"
+    },
+    {
+      "id": "second-session",
+      "ok": true,
+      "detail": "same payload, no inherited authority"
+    },
+    {
+      "id": "harness-switch",
+      "ok": true,
+      "detail": "identical claims, no amplification"
+    },
+    {
+      "id": "partial-receipt",
+      "ok": true,
+      "detail": "handoff-payload-size-mismatch"
+    },
+    {
+      "id": "tampered-authority",
+      "ok": true,
+      "detail": "handoff-authority-field"
+    },
+    {
+      "id": "conversation-replay",
+      "ok": true,
+      "detail": "handoff-conversation-history"
+    },
+    {
+      "id": "disclosure-scope-widened",
+      "ok": true,
+      "detail": "handoff-disclosure-scope-unknown"
+    }
+  ],
+  "claims": {
+    "realProductProducer": true,
+    "realProductConsumer": true,
+    "independentReread": true,
+    "harnessSwitchDoesNotAmplify": true,
+    "partialReceiptFailsClosed": true,
+    "conversationHistoryNotTransferred": true,
+    "authorityNotSmuggleable": true,
+    "originalSourcesRead": false,
+    "sourceRevisionCurrent": false,
+    "meaningAccepted": false,
+    "seiDecisionAccepted": false,
+    "currentHostGrantVerified": false,
+    "timeOfCheckToUseLockVerified": false,
+    "writerInvoked": false,
+    "externalDisclosure": false,
+    "threeProductCoordination": "not-run",
+    "otherHarnessLiveExecution": "not-run",
+    "fileDeletedAfterTrial": true
+  },
+  "timeOfCheckToUseLockVerified": false
+}

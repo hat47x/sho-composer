@@ -1,0 +1,315 @@
+#!/usr/bin/env node
+'use strict';
+// Test-only orchestrator for the minimal two-product Handoff:
+//   SUI real Producer (vitest) -> one local payload + one Handoff ticket
+//   -> SHO real Consumer CLI (bin/sho-inspect.cjs handoff)
+// plus the required negative cases (source update, second session, harness
+// switch, partial receipt, tampering).
+//
+// No network, no writer, no source acquisition, no meaning acceptance, no
+// permission change. Both product entry points are the REAL ones in their
+// own checkouts; nothing here reimplements a product contract.
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+
+const PAYLOAD_NAME = 'sui-to-sho-handoff.md';
+const TICKET_NAME = 'sui-to-sho-handoff.handoff.json';
+const EXPECTED_PAYLOAD_BYTES = 354;
+const EXPECTED_PAYLOAD_SHA256 =
+  '7fd6fde2fbc4d9beaf9de14e8b8f4f5d70003cd2129f1502cdd7c73f50c171cd';
+// This trial qualifies the PRODUCER INPUTS, not the whole repository: the
+// pinned values are the git blob SHAs of the three handoff Producer files and
+// the requirement that those exact paths carry no uncommitted change. An
+// unrelated commit elsewhere in the SUI repository does not invalidate the
+// trial; a change to the Producer code does. Update these pins ONLY after
+// independently reviewing the Producer diff; never follow "latest" implicitly.
+const EXPECTED_PRODUCER_BLOBS = {
+  '03_Implement/frontend/src/export/handoff_context_envelope.ts':
+    'f714939202ee3f23be7dbca490d6d0b659da017e',
+  '03_Implement/frontend/src/export/handoff_context_envelope.test.ts':
+    '13e20e8d09f14181807b30c1d192adfdb031b24c',
+  '03_Implement/frontend/src/export/handoff_context_emit.test.ts':
+    '638f29cb62724cce50c59022d6b2c0c7074701da',
+};
+
+const shoRoot = path.resolve(__dirname, '..');
+const args = process.argv.slice(2);
+if (args.length !== 2 || args[0] !== '--sui-frontend' || !path.isAbsolute(args[1])) {
+  process.stderr.write(
+    'Usage: node scripts/handoff-cross-product.cjs --sui-frontend <absolute-path-to-SUI/03_Implement/frontend>\n',
+  );
+  process.exitCode = 2;
+} else {
+  try {
+    main(args[1]);
+  } catch (error) {
+    process.stderr.write('SUI→SHO handoff trial FAIL: ' + String((error && error.message) || error) + '\n');
+    process.exitCode = 1;
+  }
+}
+
+function execute(program, argv, cwd, extraEnv = {}) {
+  const child = spawnSync(program, argv, {
+    cwd, env: { ...process.env, ...extraEnv }, encoding: 'utf8',
+    timeout: 180_000, maxBuffer: 32 * 1024 * 1024, windowsHide: true,
+  });
+  if (child.error || child.status !== 0) {
+    throw new Error('Child command failed (' + path.basename(program) + ', exit ' +
+      child.status + '): ' + String(child.error || child.stderr || child.stdout).slice(-2600));
+  }
+  return child.stdout;
+}
+
+function headAndClean(dir, paths) {
+  const head = execute('git', ['rev-parse', 'HEAD'], dir).trim();
+  if (paths && paths.length > 0) {
+    // Only the qualified inputs must be exact. Unrelated in-flight work in the
+    // same checkout does not silently widen or narrow this trial.
+    const status = execute('git', ['status', '--porcelain', '--untracked-files=no', '--', ...paths], dir);
+    if (status.trim().length !== 0) {
+      throw new Error('Producer inputs are modified in ' + dir + '; cannot qualify a non-exact input');
+    }
+  } else {
+    const status = execute('git', ['status', '--porcelain', '--untracked-files=no'], dir);
+    if (status.trim().length !== 0) {
+      throw new Error('Tracked files are modified in ' + dir + '; cannot qualify a non-exact input');
+    }
+  }
+  return head;
+}
+
+function assertProducerBlobs(suiRoot) {
+  for (const [relative, expected] of Object.entries(EXPECTED_PRODUCER_BLOBS)) {
+    const child = spawnSync('git', ['rev-parse', `HEAD:${relative}`], {
+      cwd: suiRoot, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    });
+    const actual = child.status === 0 ? child.stdout.trim() : null;
+    if (actual !== expected) {
+      throw new Error(`Producer input ${relative} blob is ${actual === null ? 'absent' : actual}, ` +
+        `expected ${expected}`);
+    }
+  }
+}
+
+function runConsumer(ticketPath, extra = []) {
+  const child = spawnSync(process.execPath,
+    [path.join(shoRoot, 'bin', 'sho-inspect.cjs'), 'handoff', ticketPath, ...extra],
+    { cwd: shoRoot, encoding: 'utf8', timeout: 60_000, windowsHide: true });
+  return child;
+}
+
+function expectRejected(child, code) {
+  if (child.status !== 2) {
+    throw new Error(`expected exit 2, got ${child.status}: ${child.stdout}${child.stderr}`);
+  }
+  if (child.stdout.trim().length !== 0) {
+    throw new Error('a rejected handoff must not print a receipt on stdout');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(child.stderr);
+  } catch (error) {
+    throw new Error('rejection is not a JSON error envelope: ' + child.stderr);
+  }
+  if (parsed.error !== code) {
+    throw new Error(`expected error ${code}, got ${parsed.error}: ${parsed.message}`);
+  }
+  return parsed;
+}
+
+function expectReceived(child) {
+  if (child.status !== 0) {
+    throw new Error('consumer exit ' + child.status + ': ' + child.stderr);
+  }
+  return JSON.parse(child.stdout);
+}
+
+function readTicket(directory) {
+  return JSON.parse(fs.readFileSync(path.join(directory, TICKET_NAME), 'utf8'));
+}
+
+function writeTicket(directory, ticket) {
+  fs.writeFileSync(path.join(directory, TICKET_NAME), JSON.stringify(ticket, null, 2) + '\n');
+}
+
+function main(rawSui) {
+  const sui = fs.realpathSync(rawSui);
+  if (!fs.statSync(sui).isDirectory()) throw new Error('SUI frontend is not a directory');
+  const vitest = path.join(sui, 'node_modules', 'vitest', 'vitest.mjs');
+  if (!fs.existsSync(vitest)) throw new Error('Missing SUI Vitest, run npm ci in the SUI frontend');
+  const producerTest = path.join(sui, 'src', 'export', 'handoff_context_emit.test.ts');
+  if (!fs.existsSync(producerTest)) throw new Error('SUI checkout lacks the Handoff Producer test');
+  const shoCli = path.join(shoRoot, 'bin', 'sho-inspect.cjs');
+  if (!fs.existsSync(shoCli)) throw new Error('SHO CLI is not installed');
+
+  // Provenance gate BEFORE any Producer runs: real SUI repository root, the
+  // expected layout, a tracked-clean tree and the independently pinned HEAD.
+  const suiRoot = fs.realpathSync(execute('git', ['rev-parse', '--show-toplevel'], sui).trim());
+  const canonicalFrontend = fs.realpathSync(path.join(suiRoot, '03_Implement', 'frontend'));
+  if (path.relative(canonicalFrontend, sui) !== '') {
+    throw new Error('SUI frontend path does not match the checked-out repository layout');
+  }
+  const suiHead = headAndClean(suiRoot, Object.keys(EXPECTED_PRODUCER_BLOBS));
+  assertProducerBlobs(suiRoot);
+  const shoHead = headAndClean(shoRoot);
+
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sui-sho-handoff-'));
+  const observations = [];
+  try {
+    // ---- 1. the single handoff operation, by the REAL SUI Producer ----
+    const producerLog = execute(process.execPath, [vitest, 'run',
+      'src/export/handoff_context_emit.test.ts'], sui,
+    { SUI_HANDOFF_OUTPUT_DIR: directory });
+    if (!/1 passed/.test(producerLog) && !/2 passed/.test(producerLog)) {
+      throw new Error('SUI Producer test PASS not observable');
+    }
+    const payloadPath = path.join(directory, PAYLOAD_NAME);
+    const ticketPath = path.join(directory, TICKET_NAME);
+    for (const file of [payloadPath, ticketPath]) {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink()) {
+        throw new Error('Producer output is not a regular non-symlink file: ' + file);
+      }
+    }
+    const payloadBytes = fs.readFileSync(payloadPath);
+    const pristineTicket = fs.readFileSync(ticketPath);
+    const restoreTicket = () => fs.writeFileSync(ticketPath, pristineTicket);
+    if (payloadBytes.byteLength !== EXPECTED_PAYLOAD_BYTES) {
+      throw new Error(`Producer payload is ${payloadBytes.byteLength} bytes, expected ${EXPECTED_PAYLOAD_BYTES}`);
+    }
+    const payloadSha = crypto.createHash('sha256').update(payloadBytes).digest('hex');
+    if (payloadSha !== EXPECTED_PAYLOAD_SHA256) {
+      throw new Error('Actual SUI payload SHA differs from the independent Expected');
+    }
+    observations.push({ id: 'producer-emit', ok: true, detail: `${payloadBytes.byteLength} bytes, sha256:${payloadSha}` });
+
+    // ---- 2. the REAL SHO Consumer receives it and re-reads independently ----
+    const first = expectReceived(runConsumer(ticketPath,
+      ['--harness', 'deepseek-harness', '--session', 'session-1']));
+    if (first.status !== 'received') throw new Error('first receipt is not "received"');
+    if (first.payload.byteLength !== EXPECTED_PAYLOAD_BYTES) throw new Error('consumer byteLength mismatch');
+    if (first.payload.sha256 !== `sha256:${EXPECTED_PAYLOAD_SHA256}`) throw new Error('consumer sha256 mismatch');
+    if (first.payload.parser !== '14.3.3') throw new Error('consumer did not use the real pinned parser');
+    if (first.payload.revision !== 'unknown') throw new Error('consumer must keep revision unknown');
+    if (first.payload.coverage.externalSourcesAcquired !== false) throw new Error('external acquisition claimed');
+    if (first.payload.coverage.sourceWriterInvoked !== false) throw new Error('writer claimed');
+    if (first.claims.meaningAccepted !== false) throw new Error('meaning acceptance claimed');
+    if (first.claims.authorityCarried !== false) throw new Error('authority carried');
+    if (first.claims.conversationHistoryIncluded !== false) throw new Error('conversation replay claimed');
+    if (!first.checks.every((check) => check.ok)) throw new Error('a receipt check failed');
+    if (first.carriedForward.unresolved.length === 0) throw new Error('unresolved information was dropped');
+    if (first.carriedForward.obligations.length === 0) throw new Error('obligations were dropped');
+    if (first.carriedForward.dependenciesToConfirm.length === 0) throw new Error('dependencies were dropped');
+    if (!fs.readFileSync(payloadPath).equals(payloadBytes)) throw new Error('the consumer modified the payload');
+    observations.push({
+      id: 'consumer-receive', ok: true,
+      detail: `parser ${first.payload.parser}, links ${first.payload.linkOccurrenceCount}, ` +
+        `unresolved ${first.carriedForward.unresolved.length}, obligations ${first.carriedForward.obligations.length}`,
+    });
+
+    // ---- 3. source updated AFTER the handoff ----
+    const updated = Buffer.from(payloadBytes.toString('utf8') + '\n> 後から追加された記述\n', 'utf8');
+    fs.writeFileSync(payloadPath, updated);
+    const stale = expectRejected(runConsumer(ticketPath),
+      'handoff-payload-size-mismatch');
+    observations.push({ id: 'source-updated-after', ok: true, detail: stale.error });
+    fs.writeFileSync(payloadPath, payloadBytes);
+
+    // ---- 4. a second session re-receives without inheriting anything ----
+    const second = expectReceived(runConsumer(ticketPath,
+      ['--harness', 'deepseek-harness', '--session', 'session-2']));
+    if (second.consumer.sessionLabel !== 'session-2') throw new Error('session label not recorded');
+    if (second.claims.sessionInheritedAuthority !== false) throw new Error('inherited authority claimed');
+    if (JSON.stringify(second.payload) !== JSON.stringify(first.payload)) {
+      throw new Error('a new session changed the observed payload');
+    }
+    observations.push({ id: 'second-session', ok: true, detail: 'same payload, no inherited authority' });
+
+    // ---- 5. switching the harness mid-way ----
+    const switched = expectReceived(runConsumer(ticketPath,
+      ['--harness', 'other-harness', '--session', 'session-3']));
+    if (switched.consumer.harness !== 'other-harness') throw new Error('harness label not recorded');
+    if (JSON.stringify(switched.claims) !== JSON.stringify(first.claims)) {
+      throw new Error('switching harness changed the claims');
+    }
+    if (switched.claims.authorityCarried !== false || switched.claims.externalDisclosure !== false) {
+      throw new Error('harness switch amplified rights or disclosed externally');
+    }
+    observations.push({ id: 'harness-switch', ok: true, detail: 'identical claims, no amplification' });
+
+    // ---- 6. the consumer receives only part of the payload ----
+    fs.writeFileSync(payloadPath, payloadBytes.subarray(0, 100));
+    const partial = expectRejected(runConsumer(ticketPath), 'handoff-payload-size-mismatch');
+    observations.push({ id: 'partial-receipt', ok: true, detail: partial.error });
+    fs.writeFileSync(payloadPath, payloadBytes);
+
+    // ---- 7. a tampered ticket must not smuggle authority ----
+    restoreTicket();
+    const tampered = readTicket(directory);
+    tampered.producer.grant = 'all';
+    writeTicket(directory, tampered);
+    const smuggled = expectRejected(runConsumer(ticketPath), 'handoff-authority-field');
+    observations.push({ id: 'tampered-authority', ok: true, detail: smuggled.error });
+
+    // ---- 8. a ticket that claims conversation history is rejected ----
+    restoreTicket();
+    const replayed = readTicket(directory);
+    replayed.conversationHistory = { included: true, note: 'full chat' };
+    writeTicket(directory, replayed);
+    const chatReplay = expectRejected(runConsumer(ticketPath), 'handoff-conversation-history');
+    observations.push({ id: 'conversation-replay', ok: true, detail: chatReplay.error });
+
+    // ---- 9. an unknown disclosure scope is never coerced ----
+    restoreTicket();
+    const widened = readTicket(directory);
+    widened.disclosure.scope = 'public';
+    writeTicket(directory, widened);
+    const widenedScope = expectRejected(runConsumer(ticketPath), 'handoff-disclosure-scope-unknown');
+    observations.push({ id: 'disclosure-scope-widened', ok: true, detail: widenedScope.error });
+    restoreTicket();
+
+    const receipt = {
+      scope: 'synthetic-two-product-one-handoff',
+      claim: 'qualified-read-only-handoff-receipt',
+      suiHead, shoHead, node: process.versions.node, platform: process.platform,
+      producer: { product: 'sui-sensemaking', test: 'src/export/handoff_context_emit.test.ts', checkout: suiRoot },
+      consumer: { product: 'sho-composer', cli: 'bin/sho-inspect.cjs handoff', checkout: shoRoot },
+      ticketSchema: 'yi.handoff.context/v1',
+      receiptSchema: first.schema,
+      producerInputBlobs: EXPECTED_PRODUCER_BLOBS,
+      payloadBytes: EXPECTED_PAYLOAD_BYTES,
+      payloadSha256: `sha256:${EXPECTED_PAYLOAD_SHA256}`,
+      actualConsumerRead: true,
+      observations,
+      claims: {
+        realProductProducer: true,
+        realProductConsumer: true,
+        independentReread: true,
+        harnessSwitchDoesNotAmplify: true,
+        partialReceiptFailsClosed: true,
+        conversationHistoryNotTransferred: true,
+        authorityNotSmuggleable: true,
+        originalSourcesRead: false,
+        sourceRevisionCurrent: false,
+        meaningAccepted: false,
+        seiDecisionAccepted: false,
+        currentHostGrantVerified: false,
+        timeOfCheckToUseLockVerified: false,
+        writerInvoked: false,
+        externalDisclosure: false,
+        threeProductCoordination: 'not-run',
+        otherHarnessLiveExecution: 'not-run',
+        fileDeletedAfterTrial: true,
+      },
+      timeOfCheckToUseLockVerified: false,
+    };
+    process.stdout.write(JSON.stringify(receipt, null, 2) + '\n');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+  if (fs.existsSync(directory)) throw new Error('Ephemeral handoff directory cleanup not confirmed');
+}

@@ -1,0 +1,416 @@
+'use strict';
+// SHO G1c candidate: read-only consumer for the cross-product Handoff ticket
+// (`yi.handoff.context/v1`). The ticket is UNTRUSTED input: this module never
+// trusts its declarations. It independently re-reads the referenced payload
+// with the real Reader and compares what it actually observed.
+//
+// This module performs no network access, no writes, no source acquisition,
+// and grants nothing. It shares no code with the SUI Producer so that a bug on
+// one side cannot silently propagate to the other.
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { inspectRaw, ReaderError, MAX_SOURCE_BYTES } = require('./g1b-reader.cjs');
+
+const HANDOFF_SCHEMA = 'yi.handoff.context/v1';
+const DISCLOSURE_SCOPES = ['synthetic-only', 'reviewed-projection-only'];
+const RAW_SOURCE_POLICY = 'not-exportable';
+const TRANSPORT_AUTHORITY = 'none';
+const MAX_TICKET_BYTES = 1024 * 1024;
+const BARE_FILENAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const SHA256_PATTERN = /^sha256:[0-9a-f]{64}$/;
+
+// Keys that would carry authority if they appeared. Exact, case-insensitive.
+const AUTHORITY_BEARING_KEYS = new Set([
+  'grant', 'grants', 'token', 'tokens', 'credential', 'credentials',
+  'secret', 'secrets', 'password', 'passphrase', 'apikey', 'authorization',
+  'permission', 'permissions', 'role', 'roles', 'entitlement', 'lease',
+  'scopegrant', 'sessiontoken', 'accesstoken', 'refreshtoken',
+]);
+
+class HandoffError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'HandoffError';
+    this.code = code;
+  }
+}
+
+function findAuthorityBearingKey(value, currentPath = '$') {
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      const found = findAuthorityBearingKey(value[index], `${currentPath}[${index}]`);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (value === null || typeof value !== 'object') return null;
+  for (const [key, child] of Object.entries(value)) {
+    if (AUTHORITY_BEARING_KEYS.has(key.toLowerCase())) return `${currentPath}.${key}`;
+    const found = findAuthorityBearingKey(child, `${currentPath}.${key}`);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+// Bounded read of a regular file. Symlinks are rejected even inside the
+// directory, mirroring the Reader's own posture toward untrusted inputs.
+function readBoundedRegularFile(filename, maxBytes, notFoundCode) {
+  let stat;
+  try {
+    stat = fs.lstatSync(filename);
+  } catch (error) {
+    if (error && error.code === 'ENOENT') throw new HandoffError(notFoundCode, 'not found');
+    throw new HandoffError('handoff-read-failed', String((error && error.message) || error));
+  }
+  if (stat.isSymbolicLink()) throw new HandoffError('handoff-symlink', 'symbolic links are not accepted');
+  if (!stat.isFile()) throw new HandoffError('handoff-not-a-file', 'expected a regular file');
+  if (stat.size > maxBytes) throw new HandoffError('handoff-too-large', `exceeds ${maxBytes} bytes`);
+  let raw;
+  try {
+    raw = fs.readFileSync(filename);
+  } catch (error) {
+    const code = (error && error.code) || '';
+    if (code === 'ENOENT') throw new HandoffError(notFoundCode, 'not found');
+    if (code === 'EACCES' || code === 'EPERM') {
+      throw new HandoffError('handoff-permission-denied', 'permission denied');
+    }
+    throw new HandoffError('handoff-read-failed', String((error && error.message) || error));
+  }
+  if (raw.length > maxBytes) throw new HandoffError('handoff-too-large', `exceeds ${maxBytes} bytes`);
+  return raw;
+}
+
+function requireText(value, field) {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new HandoffError(`handoff-missing-field:${field}`, `${field} must be a non-empty string`);
+  }
+  return value;
+}
+
+function requireArray(value, field) {
+  if (!Array.isArray(value)) {
+    throw new HandoffError(`handoff-missing-field:${field}`, `${field} must be an array`);
+  }
+  return value;
+}
+
+function requireSha256(value, field) {
+  const text = requireText(value, field);
+  if (!SHA256_PATTERN.test(text)) {
+    throw new HandoffError(`handoff-invalid-digest:${field}`, `${field} must be sha256:<64 lowercase hex>`);
+  }
+  return text;
+}
+
+/**
+ * Strict, independent validation of an untrusted ticket. Every failure names
+ * the offending path. Unknown values are never coerced into a safe-looking one.
+ */
+function validateHandoffEnvelope(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new HandoffError('handoff-not-an-object', 'ticket must be a JSON object');
+  }
+  if (value.schema !== HANDOFF_SCHEMA) {
+    throw new HandoffError('handoff-schema-unknown', `schema must be ${HANDOFF_SCHEMA}`);
+  }
+  const leak = findAuthorityBearingKey(value);
+  if (leak !== null) {
+    throw new HandoffError('handoff-authority-field', `authority-bearing field is not allowed at ${leak}`);
+  }
+  if (value.conversationHistory === null || typeof value.conversationHistory !== 'object' ||
+      value.conversationHistory.included !== false) {
+    throw new HandoffError('handoff-conversation-history',
+      'conversationHistory.included must be false: a handoff is not a chat replay');
+  }
+  if (value.transport === null || typeof value.transport !== 'object' ||
+      value.transport.authority !== TRANSPORT_AUTHORITY) {
+    throw new HandoffError('handoff-transport-authority',
+      `transport.authority must be "${TRANSPORT_AUTHORITY}"`);
+  }
+  const producer = value.producer;
+  if (producer === null || typeof producer !== 'object') {
+    throw new HandoffError('handoff-missing-field:producer', 'producer must be an object');
+  }
+  const consumer = value.consumer;
+  if (consumer === null || typeof consumer !== 'object') {
+    throw new HandoffError('handoff-missing-field:consumer', 'consumer must be an object');
+  }
+  const target = value.target;
+  if (target === null || typeof target !== 'object') {
+    throw new HandoffError('handoff-missing-field:target', 'target must be an object');
+  }
+  const revision = value.revision;
+  if (revision === null || typeof revision !== 'object') {
+    throw new HandoffError('handoff-missing-field:revision', 'revision must be an object');
+  }
+  const payload = value.payload;
+  if (payload === null || typeof payload !== 'object') {
+    throw new HandoffError('handoff-missing-field:payload', 'payload must be an object');
+  }
+  const task = value.task;
+  if (task === null || typeof task !== 'object') {
+    throw new HandoffError('handoff-missing-field:task', 'task must be an object');
+  }
+  const disclosure = value.disclosure;
+  if (disclosure === null || typeof disclosure !== 'object') {
+    throw new HandoffError('handoff-missing-field:disclosure', 'disclosure must be an object');
+  }
+  if (!DISCLOSURE_SCOPES.includes(disclosure.scope)) {
+    throw new HandoffError('handoff-disclosure-scope-unknown',
+      `disclosure.scope must be one of ${DISCLOSURE_SCOPES.join(', ')}`);
+  }
+  const audience = requireArray(disclosure.audience, 'disclosure.audience');
+  if (audience.length === 0) {
+    throw new HandoffError('handoff-disclosure-audience-empty', 'disclosure.audience must not be empty');
+  }
+  if (disclosure.rawSource !== RAW_SOURCE_POLICY) {
+    throw new HandoffError('handoff-raw-source-policy',
+      `disclosure.rawSource must be "${RAW_SOURCE_POLICY}"`);
+  }
+  const relPath = requireText(payload.relPath, 'payload.relPath');
+  if (!BARE_FILENAME_PATTERN.test(relPath)) {
+    throw new HandoffError('handoff-payload-path-unsafe',
+      'payload.relPath must be a bare file name without path separators');
+  }
+  if (payload.encoding !== 'utf-8') {
+    throw new HandoffError('handoff-payload-encoding', 'payload.encoding must be "utf-8"');
+  }
+  const byteLength = payload.byteLength;
+  if (!Number.isSafeInteger(byteLength) || byteLength < 0) {
+    throw new HandoffError('handoff-payload-size-invalid',
+      'payload.byteLength must be a non-negative safe integer');
+  }
+  return {
+    schema: HANDOFF_SCHEMA,
+    handoffId: requireText(value.handoffId, 'handoffId'),
+    emittedAt: requireText(value.emittedAt, 'emittedAt'),
+    producer: {
+      product: requireText(producer.product, 'producer.product'),
+      entrypoint: requireText(producer.entrypoint, 'producer.entrypoint'),
+      version: requireText(producer.version, 'producer.version'),
+    },
+    consumer: { product: requireText(consumer.product, 'consumer.product') },
+    purpose: requireText(value.purpose, 'purpose'),
+    task: {
+      statement: requireText(task.statement, 'task.statement'),
+      completionDefinition: requireText(task.completionDefinition, 'task.completionDefinition'),
+    },
+    target: {
+      product: requireText(target.product, 'target.product'),
+      kind: requireText(target.kind, 'target.kind'),
+      id: requireText(target.id, 'target.id'),
+    },
+    revision: {
+      kind: requireText(revision.kind, 'revision.kind'),
+      value: requireText(revision.value, 'revision.value'),
+      digest: requireSha256(revision.digest, 'revision.digest'),
+      observedAt: requireText(revision.observedAt, 'revision.observedAt'),
+    },
+    disclosure: {
+      scope: disclosure.scope,
+      audience: audience.map((entry) => requireText(entry, 'disclosure.audience[]')),
+      purpose: requireText(disclosure.purpose, 'disclosure.purpose'),
+      rawSource: RAW_SOURCE_POLICY,
+    },
+    payload: {
+      mediaType: requireText(payload.mediaType, 'payload.mediaType'),
+      encoding: 'utf-8',
+      relPath,
+      byteLength,
+      sha256: requireSha256(payload.sha256, 'payload.sha256'),
+    },
+    references: requireArray(value.references, 'references').map((entry) => ({
+      kind: requireText(entry && entry.kind, 'references[].kind'),
+      locator: requireText(entry && entry.locator, 'references[].locator'),
+      note: requireText(entry && entry.note, 'references[].note'),
+    })),
+    evidence: requireArray(value.evidence, 'evidence').map((entry) => ({
+      claim: requireText(entry && entry.claim, 'evidence[].claim'),
+      limitation: requireText(entry && entry.limitation, 'evidence[].limitation'),
+    })),
+    unresolved: requireArray(value.unresolved, 'unresolved').map((entry) => ({
+      id: requireText(entry && entry.id, 'unresolved[].id'),
+      kind: requireText(entry && entry.kind, 'unresolved[].kind'),
+      description: requireText(entry && entry.description, 'unresolved[].description'),
+    })),
+    usageRestrictions: requireArray(value.usageRestrictions, 'usageRestrictions')
+      .map((entry) => requireText(entry, 'usageRestrictions[]')),
+    obligations: requireArray(value.obligations, 'obligations').map((entry) => ({
+      id: requireText(entry && entry.id, 'obligations[].id'),
+      description: requireText(entry && entry.description, 'obligations[].description'),
+      owner: requireText(entry && entry.owner, 'obligations[].owner'),
+    })),
+    dependenciesToConfirm: requireArray(value.dependenciesToConfirm, 'dependenciesToConfirm')
+      .map((entry) => ({
+        id: requireText(entry && entry.id, 'dependenciesToConfirm[].id'),
+        description: requireText(entry && entry.description, 'dependenciesToConfirm[].description'),
+        confirmWith: requireText(entry && entry.confirmWith, 'dependenciesToConfirm[].confirmWith'),
+      })),
+    consumerRecheck: requireArray(value.consumerRecheck, 'consumerRecheck')
+      .map((entry) => requireText(entry, 'consumerRecheck[]')),
+    residualWork: requireArray(value.residualWork, 'residualWork')
+      .map((entry) => requireText(entry, 'residualWork[]')),
+    transport: {
+      harness: requireText(value.transport.harness, 'transport.harness'),
+      sessionLabel: typeof value.transport.sessionLabel === 'string' &&
+        value.transport.sessionLabel.length > 0 ? value.transport.sessionLabel : null,
+      authority: TRANSPORT_AUTHORITY,
+    },
+  };
+}
+
+function parseTicket(raw) {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.toString('utf8'));
+  } catch (error) {
+    throw new HandoffError('handoff-invalid-json', String((error && error.message) || error));
+  }
+  return validateHandoffEnvelope(parsed);
+}
+
+/**
+ * Receive one handoff. The payload is re-read with the real Reader and the
+ * ticket's declarations are compared against the bytes actually observed.
+ * A partial, truncated, oversized, substituted or tampered payload is a hard
+ * failure -- never a partial acceptance.
+ */
+function receiveHandoff(ticketPath, { harness = null, sessionLabel = null } = {}) {
+  const absoluteTicket = path.resolve(ticketPath);
+  const raw = readBoundedRegularFile(absoluteTicket, MAX_TICKET_BYTES, 'handoff-not-found');
+  const ticketSha256 = crypto.createHash('sha256').update(raw).digest('hex');
+  const ticket = parseTicket(raw);
+  const payloadPath = path.join(path.dirname(absoluteTicket), ticket.payload.relPath);
+
+  let payloadRaw = null;
+  let payloadError = null;
+  try {
+    payloadRaw = readBoundedRegularFile(payloadPath, MAX_SOURCE_BYTES, 'handoff-payload-not-found');
+  } catch (error) {
+    if (!(error instanceof HandoffError)) throw error;
+    payloadError = error;
+  }
+  if (payloadRaw === null) {
+    // A missing payload is not a partial success. Fail closed with the exact
+    // reason so a consumer can tell "absent" from "truncated" from "denied".
+    throw payloadError;
+  }
+
+  const checks = [];
+  const addCheck = (id, ok, detail) => checks.push({ id, ok, detail });
+
+  addCheck('ticket-schema', true, ticket.schema);
+  addCheck('ticket-authority-free', true, 'no authority-bearing field, transport.authority=none');
+  addCheck('ticket-not-conversation-history', true, 'conversationHistory.included=false');
+  addCheck('disclosure-scope-known', true, ticket.disclosure.scope);
+  addCheck('payload-present', true, payloadPath);
+
+  const payloadDigest = crypto.createHash('sha256').update(payloadRaw).digest('hex');
+  addCheck('payload-byte-length', payloadRaw.length === ticket.payload.byteLength,
+    `declared ${ticket.payload.byteLength}, observed ${payloadRaw.length}`);
+  addCheck('payload-digest', payloadDigest === ticket.payload.sha256.slice('sha256:'.length),
+    `declared ${ticket.payload.sha256}, observed sha256:${payloadDigest}`);
+  if (payloadRaw.length !== ticket.payload.byteLength ||
+      payloadDigest !== ticket.payload.sha256.slice('sha256:'.length)) {
+    // Fail closed before any interpretation. A truncated, oversized or
+    // substituted payload is not a partial success.
+    throw new HandoffError(
+      payloadRaw.length !== ticket.payload.byteLength
+        ? 'handoff-payload-size-mismatch'
+        : 'handoff-payload-digest-mismatch',
+      `payload bytes do not match the ticket declaration (declared ${ticket.payload.byteLength} bytes, ` +
+        `observed ${payloadRaw.length}; declared ${ticket.payload.sha256}, observed sha256:${payloadDigest})`,
+    );
+  }
+  let index = null;
+  try {
+    index = inspectRaw(payloadRaw, { requestedPath: payloadPath });
+  } catch (error) {
+    const code = error instanceof ReaderError ? error.code : 'handoff-payload-unreadable';
+    throw new HandoffError(code, String((error && error.message) || error));
+  }
+
+  const allChecksPassed = payloadRaw !== null && checks.every((check) => check.ok);
+  const receipt = {
+    schema: 'yi.handoff.receipt/v1',
+    status: 'received',
+    receivedAt: new Date().toISOString(),
+    consumer: {
+      product: 'sho-composer',
+      entrypoint: 'bin/sho-inspect.cjs handoff',
+      harness: harness === null ? null : harness,
+      sessionLabel: sessionLabel === null ? null : sessionLabel,
+    },
+    ticket: {
+      handoffId: ticket.handoffId,
+      emittedAt: ticket.emittedAt,
+      sha256: `sha256:${ticketSha256}`,
+      producer: ticket.producer.product,
+      producerVersion: ticket.producer.version,
+      target: ticket.target,
+      revision: {
+        kind: ticket.revision.kind,
+        value: ticket.revision.value,
+        digest: ticket.revision.digest,
+      },
+      disclosure: {
+        scope: ticket.disclosure.scope,
+        audience: ticket.disclosure.audience,
+        rawSource: ticket.disclosure.rawSource,
+      },
+      transport: ticket.transport,
+    },
+    payload: {
+      requestedPath: index.source.requestedPath,
+      byteLength: index.source.byteLength,
+      sha256: `sha256:${index.source.sha256}`,
+      revision: index.source.revision,
+      parser: index.parser.exactVersion,
+      grammarScope: index.parser.grammarScope,
+      linkOccurrenceCount: index.linkOccurrenceCount,
+      coverage: index.coverage,
+    },
+    checks,
+    carriedForward: {
+      task: ticket.task,
+      evidence: ticket.evidence,
+      unresolved: ticket.unresolved,
+      usageRestrictions: ticket.usageRestrictions,
+      obligations: ticket.obligations,
+      dependenciesToConfirm: ticket.dependenciesToConfirm,
+      consumerRecheck: ticket.consumerRecheck,
+      residualWork: ticket.residualWork,
+    },
+    claims: {
+      independentReread: true,
+      payloadMatchesTicket: true,
+      conversationHistoryIncluded: false,
+      authorityCarried: false,
+      sourceRevisionCurrent: false,
+      originalSourcesRead: false,
+      meaningAccepted: false,
+      writerInvoked: false,
+      externalSourcesAcquired: false,
+      externalDisclosure: false,
+      sessionInheritedAuthority: false,
+    },
+  };
+  return receipt;
+}
+
+module.exports = {
+  HANDOFF_SCHEMA,
+  DISCLOSURE_SCOPES,
+  RAW_SOURCE_POLICY,
+  TRANSPORT_AUTHORITY,
+  MAX_TICKET_BYTES,
+  HandoffError,
+  ReaderError,
+  findAuthorityBearingKey,
+  validateHandoffEnvelope,
+  parseTicket,
+  receiveHandoff,
+  readBoundedRegularFile,
+};
