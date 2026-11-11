@@ -67,6 +67,35 @@ host are in
 [plan/design/SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md](plan/design/SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md),
 each with its independent expected result, required evidence and stop line.
 
+Implemented since the first slice (see the ticket document for the exact
+expected results):
+
+- **A-01 root authorization** (`src/g2-authorization.cjs`):
+  `--root <dir>` / `openDocument({ authorizedRoot })` resolves the root and
+  the document through their real paths, refuses an outside-root open, and
+  re-checks the grant immediately before any candidate file is opened — a
+  symlinked parent swap becomes `conflict/resolved-path-changed` with zero
+  writes. This is a refusal check, **not** an OS permission model.
+- **A-02 candidate recovery** (`src/g2-recovery.cjs`, `sho-edit recover`):
+  the temporary file a failed save leaves behind can be inspected, adopted to
+  a **new** path (never over an existing file, never over the source) or
+  discarded with an explicit `--confirm`. Nothing happens automatically.
+- **A-03 Save As link preflight** (`src/g2-relocation.cjs`,
+  `sho-edit relocate`): the same raw bytes moved to another directory report
+  which relative links would resolve elsewhere. No target is opened, no link
+  is repaired, and document identity/review/OKF ids are not transferred.
+- **B-01 conditional save** (`src/g2-storage.cjs`): observe a composite
+  revision token and answer exactly one of `saved` / `conflict` /
+  `indeterminate`; an unknown revision never writes. The token is a
+  **composite observation, not a fence**.
+- **B-02 publication limits** (`test/g2-durability.test.cjs`): each
+  interruption stage is fixed as a measurement, including
+  `published-readback-failed` after the rename, and durability is never
+  claimed.
+
+The Occurrence / Document Identity decision is proposed, not implemented: see
+[plan/design/ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md](plan/design/ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md).
+
 Fault injection for the CLI is available without touching product code:
 
 ```bash
