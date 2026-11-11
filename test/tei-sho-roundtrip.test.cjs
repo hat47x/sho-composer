@@ -8,6 +8,8 @@
 // the runner works against whichever checkout a developer points it at.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
@@ -24,6 +26,11 @@ test('TEI→SHO draft round-trip opt-in (real draft producer + real consumer)', 
   assert.equal(child.status, 0, String(child.stderr || child.stdout).slice(-3000));
   const receipt = JSON.parse(child.stdout);
   assert.equal(receipt.kind, 'sho-tei-draft-roundtrip-receipt');
+  // The local runner reads this checkout, so the identity is a git HEAD and the
+  // tracked tree is clean. A CI tarball reports the pinned SHA instead.
+  assert.equal(typeof receipt.shoCheckoutIsGitRepository, 'boolean');
+  assert.equal(receipt.shoCheckoutIsGitRepository, true);
+  assert.equal(receipt.shoWorktreeClean, true);
   // Draft production on the TEI side.
   assert.equal(receipt.checks.teiElementDraftProduced, true);
   assert.equal(receipt.checks.teiCRUDDraftProduced, true);
@@ -53,15 +60,28 @@ test('TEI→SHO draft round-trip opt-in (real draft producer + real consumer)', 
   assert.match(receipt.shoHead, /^[0-9a-f]{40}$/);
 });
 
-// The runner's grammar is a negative case in its own right: a relative path or a
-// missing value must be a usage failure, not a run against a guessed path.
+// The runner's grammar is a negative case in its own right: a relative path, a
+// missing value, or a non-git SHO directory without a pin must be a usage
+// failure, not a run against a guessed path.
 test('the round-trip runner refuses a relative or missing TEI path', () => {
   const runner = path.join(__dirname, '..', 'scripts', 'tei-sho-draft-roundtrip-p0.cjs');
-  for (const argv of [[], ['--tei'], ['--tei', '.']]) {
+  for (const argv of [[], ['--tei'], ['--tei', '.'], ['--tei', '--sho-head']]) {
     const child = spawnSync(process.execPath, [runner, ...argv], {
       encoding: 'utf8', timeout: 60_000, windowsHide: true
     });
     assert.equal(child.status, 2, 'argv=' + JSON.stringify(argv) + ' stderr=' + child.stderr);
     assert.match(child.stderr, /Usage: node scripts\/tei-sho-draft-roundtrip-p0\.cjs/);
   }
+});
+
+// A TEI path that is not a TEI checkout is a run failure, not a usage failure:
+// the runner starts and refuses before producing anything.
+test('the round-trip runner refuses a path that is not a TEI checkout', () => {
+  const runner = path.join(__dirname, '..', 'scripts', 'tei-sho-draft-roundtrip-p0.cjs');
+  const notTei = fs.mkdtempSync(path.join(os.tmpdir(), 'not-tei-'));
+  const child = spawnSync(process.execPath, [runner, '--tei', notTei], {
+    encoding: 'utf8', timeout: 60_000, windowsHide: true
+  });
+  assert.equal(child.status, 1);
+  assert.match(child.stderr, /TEI checkout lacks cmd\/tei/);
 });

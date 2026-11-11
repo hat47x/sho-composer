@@ -104,19 +104,24 @@ const keepIndex = args.indexOf('--keep');
 const keep = keepIndex >= 0;
 const teiIndex = args.indexOf('--tei');
 const rawTeiPath = teiIndex >= 0 ? args[teiIndex + 1] : undefined;
+const shoHeadIndex = args.indexOf('--sho-head');
+const shoHeadArg = shoHeadIndex >= 0 ? args[shoHeadIndex + 1] : undefined;
 const positional = keep ? args.filter((_, index) => index !== keepIndex) : args;
-// The grammar is exactly one --tei with an absolute path, plus an optional
+// The grammar is exactly one --tei with an absolute path, an optional --sho-head
+// for a checkout that is not a git repository (a CI tarball), and an optional
 // --keep. A missing value is a usage failure, not a run against a guessed path.
-if (positional.length !== 2 || positional[0] !== '--tei' || teiIndex < 0 ||
+const shoHeadRequested = shoHeadIndex >= 0;
+if (positional.length < 2 || positional[0] !== '--tei' || teiIndex < 0 ||
     typeof rawTeiPath !== 'string' || rawTeiPath.length === 0 ||
-    !path.isAbsolute(rawTeiPath)) {
+    !path.isAbsolute(rawTeiPath) ||
+    (shoHeadRequested && (typeof shoHeadArg !== 'string' || shoHeadArg.length === 0))) {
   process.stderr.write(
-    'Usage: node scripts/tei-sho-draft-roundtrip-p0.cjs --tei <absolute-path-to-TEI-checkout> [--keep]\n'
+    'Usage: node scripts/tei-sho-draft-roundtrip-p0.cjs --tei <absolute-path-to-TEI-checkout> [--sho-head <sha>] [--keep]\n'
   );
   process.exitCode = 2;
 } else {
   try {
-    main(rawTeiPath);
+    main(rawTeiPath, shoHeadArg);
   } catch (error) {
     process.stderr.write('TEI→SHO draft round-trip FAIL: ' +
       String(error && error.message || error) + '\n');
@@ -145,7 +150,7 @@ function headAndClean(dir) {
   return head;
 }
 
-function main(rawTei) {
+function main(rawTei, shoHeadArg) {
   const tei = fs.realpathSync(rawTei);
   if (!fs.statSync(tei).isDirectory()) throw new Error('TEI checkout is not a directory');
   if (!fs.existsSync(path.join(tei, 'cmd', 'tei'))) {
@@ -154,10 +159,24 @@ function main(rawTei) {
   const goMod = fs.readFileSync(path.join(tei, 'go.mod'), 'utf8');
   if (!/^module tei$/m.test(goMod)) throw new Error('TEI checkout go.mod is not this module');
   const teiHead = headAndClean(tei);
-  // The SHO worktree may hold an unrelated author change. Record it instead of
-  // refusing to run; the files this runner uses are read from this checkout.
-  const shoHead = execute('git', ['rev-parse', 'HEAD'], shoRoot).trim();
-  const shoStatus = execute('git', ['status', '--porcelain', '--untracked-files=no'], shoRoot).trim();
+  // The SHO side is normally this checkout, whose HEAD and cleanliness are both
+  // verified. A CI job extracts a tarball instead, which has no git metadata, so
+  // the caller pins the SHA it asked for and the workflow asserts it against the
+  // tarball URL. A tarball without a pin is refused rather than recorded as an
+  // unknown identity.
+  const shoIsGitRepository = fs.existsSync(path.join(shoRoot, '.git'));
+  let shoHead;
+  let shoWorktreeClean;
+  if (shoIsGitRepository) {
+    shoHead = headAndClean(shoRoot);
+    shoWorktreeClean = true;
+  } else {
+    if (typeof shoHeadArg !== 'string' || shoHeadArg.length === 0) {
+      throw new Error('The SHO directory is not a git repository; pass --sho-head to pin the identity');
+    }
+    shoHead = shoHeadArg;
+    shoWorktreeClean = null;
+  }
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tei-sho-draft-'));
   let completed = false;
@@ -312,7 +331,8 @@ function main(rawTei) {
       kind: 'sho-tei-draft-roundtrip-receipt',
       teiHead,
       shoHead,
-      shoWorktreeClean: shoStatus.length === 0,
+      shoCheckoutIsGitRepository: shoIsGitRepository,
+      shoWorktreeClean,
       teiBinarySha256: sha256Hex(fs.readFileSync(binary)),
       checks: {
         teiElementDraftProduced: true,
