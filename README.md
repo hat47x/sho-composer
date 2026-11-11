@@ -77,6 +77,21 @@ synthetic test fixtures, never to an author's Markdown file.
   SHA + file identity; W20 records unavailable identity as unknown.
   These are test-only Source/Output checks, not a Storage version fence. No-op Copy may write; No-op Save must
   separately demonstrate **zero physical writes**.
+- **TEI受理済みモデルの文書Draft消費側**（2026-11-11、branch
+  `feat/tei-document-draft-core-20261111`）。`tei model document-draft` が作る
+  派生Projectionを `src/document-draft.cjs` で開き、`bin/sho-doc.cjs` の
+  `open` / `save` / `resume` で編集・保存・再開する。契約の正本はTEI repository の
+  [TEI_SHO_DOCUMENT_DRAFT_INTEGRATION_2026-11.md](https://github.com/hat47x/tei-platform/blob/main/plan/design/TEI_SHO_DOCUMENT_DRAFT_INTEGRATION_2026-11.md)
+  に置き、このrepositoryには複製しない。**保存はTEIモデルへの取込み成功でも
+  Accepted Meaningの更新成功でもない**。生成Occurrenceはマーカーで囲み、著者領域と
+  分離する。著者が生成領域を編集した場合は `authorEditedGeneratedBlock` として
+  報告し、修復しない。引用OccurrenceはSource identity・Revisionを記録するだけで、
+  取得・検証・relinkはしない（`recorded-not-resolved`）。17の独立試験と、TEI実CLIとの
+  相互実証（合成Workspace・同一端末）がある。TEI Studioからの実組込みは未実証。
+- `src/g2-document.cjs` は保存の中核（raw byte忠実・BOM/EOL/未知構文の保存・
+  競合検出時の上書き拒除・readback検証）で、上記Draft消費側と今後のEditorが共有する。
+  作業領域に未commitで存在していたファイルを引き継いだもの。独立したEditor保存の
+  受入（[SHO #4](https://github.com/hat47x/sho-composer/issues/4)）は別資格。
 - [Draft PR #27](https://github.com/hat47x/sho-composer/pull/27)
   confirms a **private SHO-owned K1R CI** can read four actual public
   synthetic TEI Markdown files at fixed pins, with raw-byte and parser-scope
