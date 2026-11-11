@@ -479,9 +479,17 @@ function main(rawSui, rawTei) {
     expectRejected(runConsumer(ticketPath), 'handoff-payload-size-mismatch');
     fs.writeFileSync(payloadPath, payloadBytes);
     observations.push({
-      id: 'session-resumed', ok: true,
+      id: 'new-process-rereceive', ok: true,
       detail: 'separate process, separate label, identical payload/checks/carriedForward, no inherited authority',
     });
+
+    // The cleanup is verified BEFORE the receipt is assembled and printed.
+    // Recording `fileDeletedAfterTrial: true` before checking it would be
+    // exactly the "record an unrun check as passed" failure the invariant
+    // forbids: a stdout-only reader would see a claim that was never verified.
+    const tempDir = directory;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+    const cleanupConfirmed = !fs.existsSync(tempDir);
 
     const receipt = {
       scope: teiObservation.state === 'observed-pass'
@@ -512,7 +520,11 @@ function main(rawSui, rawTei) {
         conversationHistoryNotTransferred: true,
         authorityNotSmuggleable: true,
         receiptReturnedAndIndependentlyReviewed: true,
-        sessionResumeRechecks: true,
+        // What was actually measured: a NEW PROCESS re-received the same
+        // ticket and re-read the payload. A real harness session resume was
+        // NOT exercised and stays `not-run`.
+        newProcessRereceive: true,
+        harnessSessionResume: 'not-run',
         teiReadonlyObservationCited: teiObservation.state === 'observed-pass',
         originalSourcesRead: false,
         sourceRevisionCurrent: false,
@@ -524,13 +536,16 @@ function main(rawSui, rawTei) {
         externalDisclosure: false,
         threeProductCoordination: teiObservation.state === 'observed-pass' ? 'observed-pass' : 'not-run',
         otherHarnessLiveExecution: 'not-run',
-        fileDeletedAfterTrial: true,
+        fileDeletedAfterTrial: cleanupConfirmed,
       },
       timeOfCheckToUseLockVerified: false,
     };
+    if (!cleanupConfirmed) {
+      // Do not print a receipt whose cleanup claim is false. Fail instead.
+      throw new Error('Ephemeral handoff directory cleanup not confirmed');
+    }
     process.stdout.write(JSON.stringify(receipt, null, 2) + '\n');
   } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
+    if (fs.existsSync(directory)) fs.rmSync(directory, { recursive: true, force: true });
   }
-  if (fs.existsSync(directory)) throw new Error('Ephemeral handoff directory cleanup not confirmed');
 }

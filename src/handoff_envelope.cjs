@@ -54,32 +54,45 @@ function findAuthorityBearingKey(value, currentPath = '$') {
   return null;
 }
 
-// Bounded read of a regular file. Symlinks are rejected even inside the
-// directory, mirroring the Reader's own posture toward untrusted inputs.
+// Bounded read of a regular file, using the SAME descriptor-based posture as
+// the Reader's own inspect path (bin/sho-inspect.cjs). lstat-then-readFileSync
+// is a check-then-use pair: the path can be swapped between the two calls and
+// the read would silently follow the new object. Opening the descriptor once
+// and reading from that descriptor keeps the object we actually inspected.
+// On POSIX a nonblocking open lets us reject a FIFO before it blocks; Windows
+// keeps its previous flags because named pipes need their own gate.
 function readBoundedRegularFile(filename, maxBytes, notFoundCode) {
-  let stat;
+  let fd;
   try {
-    stat = fs.lstatSync(filename);
-  } catch (error) {
-    if (error && error.code === 'ENOENT') throw new HandoffError(notFoundCode, 'not found');
-    throw new HandoffError('handoff-read-failed', String((error && error.message) || error));
-  }
-  if (stat.isSymbolicLink()) throw new HandoffError('handoff-symlink', 'symbolic links are not accepted');
-  if (!stat.isFile()) throw new HandoffError('handoff-not-a-file', 'expected a regular file');
-  if (stat.size > maxBytes) throw new HandoffError('handoff-too-large', `exceeds ${maxBytes} bytes`);
-  let raw;
-  try {
-    raw = fs.readFileSync(filename);
+    const flags = process.platform === 'win32' ? 'r' :
+      (fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
+    fd = fs.openSync(filename, flags);
   } catch (error) {
     const code = (error && error.code) || '';
     if (code === 'ENOENT') throw new HandoffError(notFoundCode, 'not found');
+    if (code === 'ELOOP') throw new HandoffError('handoff-symlink', 'symbolic links are not accepted');
     if (code === 'EACCES' || code === 'EPERM') {
       throw new HandoffError('handoff-permission-denied', 'permission denied');
     }
     throw new HandoffError('handoff-read-failed', String((error && error.message) || error));
   }
-  if (raw.length > maxBytes) throw new HandoffError('handoff-too-large', `exceeds ${maxBytes} bytes`);
-  return raw;
+  try {
+    const stat = fs.fstatSync(fd);
+    if (stat.isSymbolicLink()) throw new HandoffError('handoff-symlink', 'symbolic links are not accepted');
+    if (!stat.isFile()) throw new HandoffError('handoff-not-a-file', 'expected a regular file');
+    if (stat.size > maxBytes) throw new HandoffError('handoff-too-large', `exceeds ${maxBytes} bytes`);
+    const buffer = Buffer.allocUnsafe(maxBytes + 1);
+    let used = 0;
+    while (used < buffer.length) {
+      const count = fs.readSync(fd, buffer, used, buffer.length - used, null);
+      if (count === 0) break;
+      used += count;
+    }
+    if (used > maxBytes) throw new HandoffError('handoff-too-large', `exceeds ${maxBytes} bytes`);
+    return buffer.subarray(0, used);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 function requireText(value, field) {
