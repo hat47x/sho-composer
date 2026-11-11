@@ -76,16 +76,19 @@ Runnerの観測 `receipt-returned-and-reviewed` がこの往復を実測する�
 
 実行結果のJSONは [handoff-cross-product-trial-receipt-2026-11-11.json](handoff-cross-product-trial-receipt-2026-11-11.json)。
 
-- SUI HEAD `c94d679a0f5f8f56462c23e8dd9cd9eab4dcb6f4`（Producer入力3ファイルはピン留めblobと一致・未変更）、SHO HEAD `0ab9c68aec42fea5a6026b2520ab980263cf829c`（tracked clean）
+- SUI HEAD `716435cd6b3a60c1c35d8fb0fd4de7084b365d7a`（Producer入力3ファイルはピン留めblobと一致・未変更）、SHO HEAD `5f901e9416b0e67c27de5b26ab12242340530cf1`（tracked clean）、TEI は `origin/main`（`2a9a14c07`）
   - Receipt の `shoHead` は**実行時点**のHEAD。Receiptファイル自身は同一commitで追加されるため、commit後のHEADはReceiptの値と一致しない。一致を要求する場合は Runner を再実行して齟齬を記録する。
   - 来歴ゲートは**repo全体のHEAD一致ではなくProducer入力のblobピン**。無関係な開発中commitで試験が不成立にならない一方、Producerコードが変わると崩れる。
-- Node v24.19.0／Windows／markdown-it 14.3.3
-- 10件の観測すべて ok。Receipt の `claims` は `realProductProducer/Consumer=true`、`independentReread=true`、`harnessSwitchDoesNotAmplify=true`、`partialReceiptFailsClosed=true`、`conversationHistoryNotTransferred=true`、`authorityNotSmuggleable=true`、`receiptReturnedAndIndependentlyReviewed=true`
+- Node v24.19.0／Windows／markdown-it 14.3.3／Go 1.27.0（TEI CLI）
+- 12件の観測すべて ok。Receipt の `claims` は `realProductProducer/Consumer=true`、`independentReread=true`、`harnessSwitchDoesNotAmplify=true`、`partialReceiptFailsClosed=true`、`conversationHistoryNotTransferred=true`、`authorityNotSmuggleable=true`、`receiptReturnedAndIndependentlyReviewed=true`、`sessionResumeRechecks=true`、`teiReadonlyObservationCited=true`（三製品モード）
 - 同時に `originalSourcesRead=false`・`sourceRevisionCurrent=false`・`meaningAccepted=false`・`seiDecisionAccepted=false`・`currentHostGrantVerified=false`・`timeOfCheckToUseLockVerified=false`・`writerInvoked=false`・`externalDisclosure=false`
 
 ## 資格の上限
 
-- これは**合成データ・ローカル一時ファイル・二製品の実入口**による限定試験である。実 SUI ランタイム UI、実ネットワーク、実 SHO Writer、原本 Source、OKF/SEI 意味受理、TEI 受領、別 Harness の実実行は含まない。
+- これは**合成データ・ローカル一時ファイル・実製品の入口**による限定試験である。実 SUI ランタイム UI、実ネットワーク、実 SHO Writer、原本 Source、OKF/SEI 意味受理は含まない。
+- **G3（三製品）** は `--tei-root` を明示したときだけ走る。TEIのread-only CLI（`tei.cli.model/v0`）を実実行し、その観測をSUIが票へ引用し、SHOが実CLIで受領するまでを確認する。TEI側の変更は無い。`--tei-root` 未指定なら `tei-readonly-observation-cited` は `not-run` のまま。
+- **G5（実Harness切替）** は別Runner（`scripts/handoff-harness-switch.cjs`）。DeepSeek Harness と Claude Code の実CLIで確認する。
 - Runner の CI（`--sui-frontend` を与えない）では Producer を実行しない。通常CIのPASSを live handoff のPASSに数えない。
+- G6（SEI Exact Bindingとの照合）は TAI の `evaluations/tools/check-handoff-sei-binding.cjs`。**照合であり意味受理ではない**。成功しても `reference-linked-unverified` に留める。
 - 三製品以上の協調・Session 再開の実製品確認・別 Harness への移行実試験は **NOT RUN**。次の段階として [TAI の設計文書](../../../tai-pleroma/docs/yi-constellation/cross-product-handoff-context-v1-2026-11-11.md) に段階を分けて記す。
 - 共通実行基盤の新設・権限境界の変更は行わない。Owner判断が必要な項目はそこへ残す。
