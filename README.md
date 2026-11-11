@@ -212,6 +212,26 @@ synthetic test fixtures, never to an author's Markdown file.
   SHA + file identity; W20 records unavailable identity as unknown.
   These are test-only Source/Output checks, not a Storage version fence. No-op Copy may write; No-op Save must
   separately demonstrate **zero physical writes**.
+- **TEI受理済みモデルの文書Draft消費側**（2026-11-11）。`tei model document-draft`
+  が作る派生Projectionを `src/document-draft.cjs` で開き、`bin/sho-doc.cjs` の
+  `open` / `save` / `resume` で編集・保存・再開する。保存の中核は上記G2 sliceの
+  `src/g2-document.cjs` をそのまま再利用する（第二実装を作らない）。契約の正本はTEI
+  repository の
+  [TEI_SHO_DOCUMENT_DRAFT_INTEGRATION_2026-11.md](https://github.com/hat47x/tei-platform/blob/main/plan/design/TEI_SHO_DOCUMENT_DRAFT_INTEGRATION_2026-11.md)
+  に置き、このrepositoryには複製しない。**保存はTEIモデルへの取込み成功でも
+  Accepted Meaningの更新成功でもない**（Receiptは`claims.teiModelIngested: false`を
+  常設で持つ）。生成Occurrenceは`<!-- sho:occurrence ... -->`マーカーで囲み、著者領域と
+  分離する。著者が生成領域を編集した場合は `authorEditedGeneratedBlock` として
+  報告し、修復しない。Occurrence全体の削除は文書冒頭のマーカー一覧で検出する。
+  引用OccurrenceはSource identity・Revision・rangeを**記録**するだけで、取得・検証・
+  relinkはしない（`recorded-not-resolved`）。これは `src/g2-references.cjs` の
+  引用Register（意図したSource・名目解決先・取得byte・宣言/観測fingerprint・Review
+  現在性を別欄で持つ）とは別のモードであり、Registerの代替ではない。
+  17の独立試験と、TEI実CLIとの相互実証（合成Workspace・同一端末）がある。
+  TEI Studioからの実組込みは未実証で、現状の部品境界はCLIのみ。
+- **部品境界（起動契約）**：[docs/sho-doc-component-boundary-2026-11.md](docs/sho-doc-component-boundary-2026-11.md)。副命令・Receiptの必須キー・Occurrence statusの閉集合・常にfalseのclaimsを固定する。TEI repositoryの相互CIがこの文字集合に依存する。
+- **ローカル相互ランナー**：`node scripts/tei-sho-draft-roundtrip-p0.cjs --tei <TEI-checkout絶対Path>`。実CLIのdraft生成→本repoのopen/save/resume→実CLIのreconcileを一括実行する。引数省略・相対Pathでは実行しない。`test/tei-sho-roundtrip.test.cjs` は同一経路のopt-in試験で、**通常CIはskip**。これは**CI上の相互実装ではない**（CI側はTEI repositoryがpinしたSHAで持つ）。
+- **入出力契約試験**：`test/sho-doc-cli-contract.test.cjs`。副命令名・flag名・Receiptの必須キー・Occurrence status enum・終了コードを固定する。破壊的変更はここで落ちる。
 - [Draft PR #27](https://github.com/hat47x/sho-composer/pull/27)
   confirms a **private SHO-owned K1R CI** can read four actual public
   synthetic TEI Markdown files at fixed pins, with raw-byte and parser-scope
