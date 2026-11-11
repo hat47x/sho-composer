@@ -56,9 +56,12 @@ function ticket(overrides = {}) {
       product: 'sui-sensemaking',
       entrypoint: '03_Implement/frontend/src/export/handoff_context_envelope.ts',
       version: 'sui-sensemaking@main',
-      productSkill: null,
+      // G2-fix: productSkill is NOT a v1 field this consumer reads. The v1
+      // Producer emits it, so it is collected under `unknownFields.producer`
+      // rather than read or dropped. Setting it here would put an unknown key
+      // in the baseline fixture and break the "no unknown fields" expectation.
     },
-    consumer: { product: 'sho-composer', entrypoint: 'bin/sho-inspect.cjs handoff' },
+    consumer: { product: 'sho-composer' },
     purpose: 'レビュー済み投影の文章草稿を、SHOのread-only Research Indexで受領・独立再読取する',
     task: {
       statement: 'SUIのレビュー済み投影から作った文章草稿を、SHOが実CLIで読み、参照出現を索引する',
@@ -117,7 +120,10 @@ function ticket(overrides = {}) {
     consumerRecheck: ['受領時の開示Scope・Audience・用途。'],
     residualWork: ['受領Receiptの返送経路は未実装。'],
     transport: { harness: 'deepseek-harness', sessionLabel: null, authority: TRANSPORT_AUTHORITY },
-    conversationHistory: { included: false, note: '会話履歴は移さない。' },
+    // G2-fix: `note` is not a v1 field this consumer reads, so it is collected
+    // under `unknownFields.conversationHistory`. The baseline fixture keeps the
+    // unknown-field count at zero; the dedicated G2-fix test adds it back.
+    conversationHistory: { included: false },
     ...overrides,
   };
 }
@@ -935,6 +941,47 @@ test('a ticket with no unknown fields reports an empty unknownFields', () => {
     const receipt = receiveHandoff(writePair(directory));
     assert.equal(receipt.status, 'received');
     assert.deepEqual(receipt.ticket.unknownFields, {});
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+test('G2-fix: unknown keys inside a known container are carried, not dropped', () => {
+  const directory = scratch();
+  try {
+    const future = ticket();
+    // A v1 Producer emits productSkill and a v1 consumer does not read it as a
+    // v1 field. It must not vanish: it is the record of which Product Skill was
+    // actually loaded.
+    future.producer.productSkill = 'yi-tei-modeling@d0de429a';
+    future.consumer.entrypoint = 'bin/sho-inspect.cjs handoff';
+    // A genuinely unknown nested key, in a container the consumer does read.
+    future.transport.carriedBy = 'harness-session-9';
+    const receipt = receiveHandoff(writePair(directory, future));
+    assert.equal(receipt.status, 'received');
+    assert.equal(receipt.ticket.unknownFields.producer.productSkill, 'yi-tei-modeling@d0de429a',
+      'an unknown nested key must be carried, not dropped');
+    assert.equal(receipt.ticket.unknownFields.consumer.entrypoint, 'bin/sho-inspect.cjs handoff');
+    assert.equal(receipt.ticket.unknownFields.transport.carriedBy, 'harness-session-9');
+    // The v1 fields are still read normally.
+    assert.equal(receipt.ticket.producer, 'sui-sensemaking');
+    assert.equal(receipt.ticket.transport.authority, 'none');
+    // The v1 fields the consumer does not read are still recorded on the
+    // receipt, so a later reader can see what the ticket actually said.
+    assert.equal(receipt.ticket.producerSkill, 'yi-tei-modeling@d0de429a');
+    assert.equal(receipt.ticket.consumerEntrypoint, 'bin/sho-inspect.cjs handoff');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G2-fix: conversationHistory.note is carried verbatim', () => {
+  const directory = scratch();
+  try {
+    const withNote = ticket();
+    withNote.conversationHistory = { included: false, note: '会話履歴は移さない。Taskと根拠だけを運ぶ。' };
+    const receipt = receiveHandoff(writePair(directory, withNote));
+    assert.equal(receipt.status, 'received');
+    assert.equal(receipt.ticket.conversationHistory.note, '会話履歴は移さない。Taskと根拠だけを運ぶ。');
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
