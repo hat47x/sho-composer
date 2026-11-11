@@ -76,7 +76,7 @@ Runnerの観測 `receipt-returned-and-reviewed` がこの往復を実測する�
 
 実行結果のJSONは [handoff-cross-product-trial-receipt-2026-11-11.json](handoff-cross-product-trial-receipt-2026-11-11.json)。
 
-- SUI HEAD `716435cd6b3a60c1c35d8fb0fd4de7084b365d7a`（Producer入力3ファイルはピン留めblobと一致・未変更）、SHO HEAD `5f901e9416b0e67c27de5b26ab12242340530cf1`（tracked clean）、TEI は `origin/main`（`2a9a14c07`）
+- SUI HEAD `393b8e2f19342ed969e65eed6c8c2a8dbc56d3a1`（Producer入力3ファイルはピン留めblobと一致・未変更）、SHO HEAD `ee63dc653446cd90d99f134269cf039daf6cb470`（tracked clean）、TEI は `origin/main`（`2a9a14c07`）
   - Receipt の `shoHead` は**実行時点**のHEAD。Receiptファイル自身は同一commitで追加されるため、commit後のHEADはReceiptの値と一致しない。一致を要求する場合は Runner を再実行して齟齬を記録する。
   - 来歴ゲートは**repo全体のHEAD一致ではなくProducer入力のblobピン**。無関係な開発中commitで試験が不成立にならない一方、Producerコードが変わると崩れる。
 - Node v24.19.0／Windows／markdown-it 14.3.3／Go 1.27.0（TEI CLI）
