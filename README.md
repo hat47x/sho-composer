@@ -200,6 +200,9 @@ synthetic test fixtures, never to an author's Markdown file.
   現在性を別欄で持つ）とは別のモードであり、Registerの代替ではない。
   17の独立試験と、TEI実CLIとの相互実証（合成Workspace・同一端末）がある。
   TEI Studioからの実組込みは未実証で、現状の部品境界はCLIのみ。
+- **部品境界（起動契約）**：[docs/sho-doc-component-boundary-2026-11.md](docs/sho-doc-component-boundary-2026-11.md)。副命令・Receiptの必須キー・Occurrence statusの閉集合・常にfalseのclaimsを固定する。TEI repositoryの相互CIがこの文字集合に依存する。
+- **ローカル相互ランナー**：`node scripts/tei-sho-draft-roundtrip-p0.cjs --tei <TEI-checkout絶対Path>`。実CLIのdraft生成→本repoのopen/save/resume→実CLIのreconcileを一括実行する。引数省略・相対Pathでは実行しない。`test/tei-sho-roundtrip.test.cjs` は同一経路のopt-in試験で、**通常CIはskip**。これは**CI上の相互実装ではない**（CI側はTEI repositoryがpinしたSHAで持つ）。
+- **入出力契約試験**：`test/sho-doc-cli-contract.test.cjs`。副命令名・flag名・Receiptの必須キー・Occurrence status enum・終了コードを固定する。破壊的変更はここで落ちる。
 - [Draft PR #27](https://github.com/hat47x/sho-composer/pull/27)
   confirms a **private SHO-owned K1R CI** can read four actual public
   synthetic TEI Markdown files at fixed pins, with raw-byte and parser-scope

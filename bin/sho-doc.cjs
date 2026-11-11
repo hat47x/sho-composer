@@ -71,6 +71,9 @@ function parseFlags(args, names) {
       if (!names.includes(name)) {
         throw new DraftDocumentError('invalid-argument', `unknown flag --${name}`);
       }
+      if (i + 1 >= args.length) {
+        throw new DraftDocumentError('invalid-argument', `--${name} needs a value`);
+      }
       values[name] = args[i + 1];
       i += 1;
       continue;
@@ -106,7 +109,13 @@ function main(args) {
     return receipt.status === 'created' ? 0 : 1;
   }
   if (command === 'save') {
-    const { values, positional } = parseFlags(args.slice(1), ['note', 'reason']);
+    let values;
+    let positional;
+    try {
+      ({ values, positional } = parseFlags(args.slice(1), ['note', 'reason']));
+    } catch (error) {
+      return fail(error);
+    }
     if (positional.length !== 1) {
       return fail(new DraftDocumentError('invalid-argument',
         'save requires exactly one <document.md>'));
@@ -121,7 +130,12 @@ function main(args) {
     return receipt.status === 'saved' ? 0 : 1;
   }
   if (command === 'resume') {
-    const { positional } = parseFlags(args.slice(1), []);
+    let positional;
+    try {
+      ({ positional } = parseFlags(args.slice(1), []));
+    } catch (error) {
+      return fail(error);
+    }
     if (positional.length !== 1) {
       return fail(new DraftDocumentError('invalid-argument',
         'resume requires exactly one <document.md>'));
