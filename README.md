@@ -51,6 +51,11 @@ external AI connections are deliberately **not** part of this slice
 ([SHO #19](https://github.com/hat47x/sho-composer/issues/19),
 [SHO #20](https://github.com/hat47x/sho-composer/issues/20)).
 
+The Ubuntu and Windows CI jobs for this slice pass with zero failures at the
+recorded commit (Reader regression 21/22 and 20/22 pass with OS-specific
+skips, document session 20/20 and 19/20, reference register 13/13, CLI 9/9).
+A green job is **not** product acceptance or Owner approval.
+
 ## Reproduce
 
 Node.js 22 or later:

@@ -43,11 +43,27 @@
 | R07 | Review current→別bytes→stale、withdrawn→bytes復帰 | withdrawnは**復活しない**（A→B→Aで自動再資格化しない） |
 | C02 | 別Processでreplace→verify | 保存Receiptのsha/byteLengthと実disk読取が一致（再起動） |
 
-## 4. 実測（Windows ローカル、Node v24.19.0）
+## 4. 実測
 
-- `npm test`：**64 tests / 60 pass / 0 fail / 4 skip**（skipはPOSIX専用FIFO 2件とSUI opt-in H1 1件などOS依存）。`npm run test:reader` は既存G1b回帰。
-- 既存experiments（G2-P Planner／G2-W1 Writer／Save As preflight／E0-MAP）も **62 tests / 59 pass / 0 fail / 3 skip** で退行なし。
-- 上記は**ローカル実行**。GitHub Actions（Ubuntu/Windows、Node 22）での exact HEAD 証跡は別途記録する。**ローカルPASSを製品受入・Owner受理としない。**
+### GitHub Actions（exact HEAD `a903e28`、[run #42964724084](https://github.com/hat47x/sho-composer/actions/runs/42964724084)）
+
+Ubuntu・Windowsとも **completed/success**、fail 0。
+
+| Suite | Ubuntu | Windows | 注意 |
+| --- | --- | --- | --- |
+| 既存G1b Reader回帰 | 22 tests / **21 pass / 0 fail / 1 skip** | 22 tests / **20 pass / 0 fail / 2 skip** | OS固有の既存SKIPをPASSとしない |
+| G2 Document Session | 20 tests / **20 pass / 0 fail** | 20 tests / **19 pass / 0 fail / 1 skip** | Windows skipはD17（POSIX FIFO専用） |
+| G2 Reference Register | 13 tests / **13 pass / 0 fail** | 13 tests / **13 pass / 0 fail** | — |
+| G2 Authoring CLI | 9 tests / **9 pass / 0 fail** | 9 tests / **9 pass / 0 fail** | 別Process往復を含む |
+
+`node --version` はCIで22。実Job logの `# tests / # pass / # fail / # skipped` を直接読んだ。
+
+### ローカル（Windows、Node v24.19.0）
+
+- `npm test`：**64 tests / 60 pass / 0 fail / 4 skip**（skipはPOSIX専用FIFO 2件とSUI opt-in H1 1件などOS依存）。
+- 既存experiments（G2-P Planner／G2-W1 Writer／Save As preflight／E0-MAP）：**62 tests / 59 pass / 0 fail / 3 skip** で退行なし。
+
+**誤認防止**：CI成功は「このcommitの試験が再現された」ことの証拠であり、**製品受入・Owner受理・正式Writer完成ではない**。WindowsのD17・Reader/POSIX FIFO系SKIPは、Windows Named Pipeや全特殊Fileの安全性を主張しない。
 
 ## 5. 未実施（G2-W2の残りとG3以降）
 
