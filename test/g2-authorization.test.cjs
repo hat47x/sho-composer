@@ -170,3 +170,72 @@ test('A-01g no Grant keeps the previous behaviour and says so', t => {
   assert.equal(receipt.coverage.authorizationBasis, 'not-asserted-by-caller');
   session.close();
 });
+
+test('A-01h a no-change save inside the root is still a no-op, and outside it is refused', t => {
+  const { root, doc, raw } = workspace(t);
+  const inside = openDocument({ path: doc, authorizedRoot: root });
+  const ok = inside.save({ reason: 'no-change-inside-root' });
+  assert.equal(ok.status, 'saved');
+  assert.equal(ok.reason, 'no-change');
+  assert.equal(ok.effect, 'no-physical-write');
+  assert.equal(ok.writeCount, 0);
+  assert.equal(ok.coverage.authorizedRootProvided, true);
+  assert.equal(fs.readFileSync(doc).equals(raw), true);
+  inside.close();
+
+  // Move the document out of the root and re-point the requested parent at it
+  // through a link, so the file still EXISTS at the requested path but now
+  // resolves outside the authorized root. The Grant is re-evaluated even for a
+  // no-change save, and the receipt cannot describe a document that left.
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-g2-auth-noop-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  const session = openDocument({ path: doc, authorizedRoot: root });
+  fs.renameSync(path.dirname(doc), path.join(outside, 'docs'));
+  let linked = false;
+  try {
+    fs.symlinkSync(path.join(outside, 'docs'), path.join(root, 'docs'), 'junction');
+    linked = true;
+  } catch (error) {
+    try {
+      fs.symlinkSync(path.join(outside, 'docs'), path.join(root, 'docs'), 'dir');
+      linked = true;
+    } catch (_) {
+      linked = false;
+    }
+  }
+  if (!linked) {
+    session.close();
+    t.skip('This platform does not permit creating the directory link for A-01h');
+    return;
+  }
+  // Sanity: the bytes are still reachable at the requested path.
+  assert.equal(fs.readFileSync(doc).equals(raw), true);
+  const refused = session.save({ reason: 'no-change-outside-root' });
+  assert.equal(refused.status, 'conflict');
+  assert.equal(refused.reason, 'target-outside-authorized-root');
+  assert.equal(refused.effect, 'no-write');
+  assert.equal(refused.writeCount, 0);
+  assert.equal(fs.readFileSync(doc).equals(raw), true);
+  session.close();
+});
+
+test('A-01i a draft inside the authorized root is created and never overwrites', t => {
+  const { root, doc, raw } = workspace(t);
+  const session = openDocument({ path: doc, authorizedRoot: root });
+  session.replaceText({ oldText: '本文', newText: '本文（下書き）' });
+  const draft = path.join(root, 'drafts', 'note-draft.md');
+  fs.mkdirSync(path.dirname(draft), { recursive: true });
+  const receipt = session.saveDraftAs({ draftPath: draft });
+  assert.equal(receipt.status, 'saved');
+  assert.equal(receipt.effect, 'draft-file-created-readback-verified');
+  assert.equal(fs.readFileSync(draft).equals(session.getBytes()), true);
+  assert.equal(fs.readFileSync(doc).equals(raw), true);
+  // A draft whose parent is outside the root is refused by the same Grant.
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-g2-auth-dr2-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  const escaped = session.saveDraftAs({ draftPath: path.join(outside, 'draft.md') });
+  assert.equal(escaped.status, 'conflict');
+  assert.equal(escaped.reason, 'target-outside-authorized-root');
+  assert.equal(fs.existsSync(path.join(outside, 'draft.md')), false);
+  session.close();
+});

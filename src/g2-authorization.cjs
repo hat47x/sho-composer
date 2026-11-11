@@ -21,14 +21,17 @@ class AuthorizationError extends Error {
   }
 }
 
-function resolveRoot(root) {
+// One Grant per authorized root. `io` exists so tests can inject a filesystem
+// view; there is a SINGLE implementation of the rules either way, so the
+// injected view cannot drift from the real one.
+function resolveRoot(root, { io = fs } = {}) {
   if (typeof root !== 'string' || !root) {
     throw new AuthorizationError('invalid-root', 'An authorized root path is required');
   }
   const absolute = path.resolve(root);
   let real;
   try {
-    real = fs.realpathSync(absolute);
+    real = io.realpathSync(absolute);
   } catch (error) {
     throw new AuthorizationError(
       error.code === 'ENOENT' ? 'root-not-found' : 'root-resolve-failed',
@@ -37,7 +40,7 @@ function resolveRoot(root) {
   }
   let stat;
   try {
-    stat = fs.statSync(real);
+    stat = io.statSync(real);
   } catch (error) {
     throw new AuthorizationError('root-resolve-failed', String(error.message || error));
   }
@@ -45,6 +48,10 @@ function resolveRoot(root) {
     throw new AuthorizationError('root-not-directory', 'Authorized root must be a directory');
   }
   return { requested: absolute, real };
+}
+
+function createGrant(authorizedRoot, options = {}) {
+  return resolveRoot(authorizedRoot, options);
 }
 
 function inside(realRoot, realPath) {
@@ -65,8 +72,9 @@ function resolveTarget(targetPath, { io = fs } = {}) {
     try {
       const real = io.realpathSync(existing);
       if (missing.length === 0) return { requested: absolute, real };
-      const joined = path.join(real, ...missing.reverse());
-      return { requested: absolute, real: path.resolve(joined) };
+      // `missing` is deep-first; rebuild it outermost-first for path.join.
+      const tail = missing.slice().reverse().join(path.sep);
+      return { requested: absolute, real: path.resolve(path.join(real, tail)) };
     } catch (error) {
       if (error.code !== 'ENOENT') return { requested: absolute, real: null, code: 'resolve-failed' };
       const parent = path.dirname(existing);
@@ -106,32 +114,6 @@ function describeGrant(grant) {
       fileReplacedBetweenRealpathAndOpenDetected: false
     }
   };
-}
-
-function createGrant(authorizedRoot, { io = fs } = {}) {
-  if (io === fs) {
-    return resolveRoot(authorizedRoot);
-  }
-  // Same rules, caller-supplied filesystem view (used by tests to inject
-  // failures without touching the real disk).
-  if (typeof authorizedRoot !== 'string' || !authorizedRoot) {
-    throw new AuthorizationError('invalid-root', 'An authorized root path is required');
-  }
-  const absolute = path.resolve(authorizedRoot);
-  let real;
-  try {
-    real = io.realpathSync(absolute);
-  } catch (error) {
-    throw new AuthorizationError(
-      error.code === 'ENOENT' ? 'root-not-found' : 'root-resolve-failed',
-      'Authorized root cannot be resolved: ' + String(error.message || error)
-    );
-  }
-  const stat = io.statSync(real);
-  if (!stat.isDirectory()) {
-    throw new AuthorizationError('root-not-directory', 'Authorized root must be a directory');
-  }
-  return { requested: absolute, real };
 }
 
 // One evaluation of a file against a Grant. Returns a typed decision; the

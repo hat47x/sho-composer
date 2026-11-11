@@ -452,6 +452,16 @@ class DocumentSession {
   }
 
   // A-01: re-evaluate the Grant right before a candidate file is opened.
+  // A-01: re-evaluate the Grant for one path.
+  //
+  // Order matters and is deliberate. save() first READS the document (a
+  // `target-missing-before-save` conflict is a read fact and is more specific
+  // than any authorization conclusion), then calls this. So:
+  //   - the requested path is gone        -> target-missing-before-save
+  //   - it exists but resolves outside   -> target-outside-authorized-root
+  //   - it resolves somewhere else now    -> resolved-path-changed
+  // All three are refusals with no write; none of them is a write fence.
+  //
   // Returns null when the write may proceed, or a typed refusal.
   _preflightAuthorization(targetPath) {
     if (!this.grant) {
@@ -593,6 +603,14 @@ class DocumentSession {
       };
     }
 
+    // A-01: the Grant is re-evaluated before ANY outcome is reported, including
+    // the no-change case. A no-op save writes nothing, so this is not a write
+    // fence, but a receipt must not describe a document that has left the root.
+    const unauthorized = this._preflightAuthorization(this.path);
+    if (unauthorized) {
+      return { ...baseReceipt, ...unauthorized };
+    }
+
     // No physical write at all when the buffer already equals the base and the
     // disk still holds exactly those bytes.
     if (!baseReceipt.candidate.changed) {
@@ -623,12 +641,6 @@ class DocumentSession {
     let fd;
     let tempPath = null;
     try {
-      // A-01: authorization is re-evaluated immediately before the first
-      // candidate file is opened. A refusal here writes nothing at all.
-      const unauthorized = this._preflightAuthorization(this.path);
-      if (unauthorized) {
-        return { ...baseReceipt, ...unauthorized };
-      }
       const temp = this._createTemp(effects);
       if (!temp.ok) {
         return {
