@@ -41,6 +41,29 @@ const END_PATTERN = /^<!-- \/sho:occurrence id="([^"]+)" -->$/;
 const HEADER_PATTERN = /^<!-- sho:draft schema="([^"]+)" id="([^"]+)" kind="([^"]+)"(?: model-revision="([^"]*)")?(?: occurrences="([^"]*)")? -->$/;
 const ATTRIBUTE_PATTERN = /([a-z-]+)="([^"]*)"/g;
 
+// OccurrenceStatus is the closed set of per-occurrence verdicts `resume` reports.
+// It is an enum, not prose: the cross-repository CI and TEI's reconcile compare
+// against exactly these strings, so a new verdict must be added here and pinned
+// by a test rather than appearing as an accidental free-text value.
+const OccurrenceStatus = Object.freeze({
+  // INTACT: the generated block is present and byte-identical to what SHO wrote.
+  INTACT: 'intact',
+  // AUTHOR_EDITED: the generated block is present but its bytes differ, because
+  // the author edited inside it. The edit is reported, never repaired.
+  AUTHOR_EDITED: 'authorEditedGeneratedBlock',
+  // UNTERMINATED: the begin marker has no matching end marker.
+  UNTERMINATED: 'unterminated-occurrence',
+  // END_WITHOUT_BEGIN: an end marker appears with no open begin marker.
+  END_WITHOUT_BEGIN: 'unterminated-end-without-begin',
+  // MISMATCHED_END: the open block's end marker carries a different id.
+  MISMATCHED_END: 'mismatched-end-marker'
+});
+
+// AllOccurrenceStatuses lists the closed set for callers that validate a status.
+function allOccurrenceStatuses() {
+  return Object.keys(OccurrenceStatus).map(key => OccurrenceStatus[key]);
+}
+
 class DraftDocumentError extends Error {
   constructor(code, message) {
     super(message);
@@ -158,6 +181,18 @@ function tableToMarkdown(table) {
   for (const row of rows) {
     lines.push(`| ${(row || []).map(cell => String(cell === undefined ? '' : cell)).join(' | ')} |`);
   }
+  // Row subjects are part of the table's provenance: each row names the model
+  // elements it was derived from. They are rendered as a trailing column rather
+  // than dropped, so a reader of the document sees the same identity the draft
+  // carried. They are never re-resolved or "completed" here.
+  const rowSubjects = Array.isArray(table.rowSubjects) ? table.rowSubjects : [];
+  if (rowSubjects.length > 0) {
+    lines.push('', '行ごとの元Identity:');
+    rowSubjects.forEach((subjects, index) => {
+      const label = rows[index] ? rows[index][0] : `#${index + 1}`;
+      lines.push(`- ${label}: ${subjects.map(subject => `${subject.kind}:${subject.id}`).join(', ')}`);
+    });
+  }
   return lines.join('\n');
 }
 
@@ -203,7 +238,7 @@ function occurrenceBody(occurrence) {
     case 'diagram':
       // A diagram occurrence carries a structural description only. Layout,
       // rendering and editing are a separate qualification, so the block states
-      // what is present and what is not.
+      // what is present and what is not, and stores the structure verbatim.
       return [
         '（図面Occurrence。この統合は構造記述のみを扱い、レイアウト・描画・編集は対象外）',
         '',
@@ -211,6 +246,11 @@ function occurrenceBody(occurrence) {
         JSON.stringify(content.diagram || null, null, 2),
         '```'
       ].join('\n');
+    case 'crud-cell':
+      // A CRUD row is stored as one line per derived operation. The row's
+      // subject identity stays inside the generated block so a reader can return
+      // to the data element without re-deriving the surface.
+      return String(content.text || '');
     default:
       return '```json\n' + JSON.stringify(content, null, 2) + '\n```';
   }
@@ -301,7 +341,7 @@ function parseDocument(text) {
           // line be interpreted again below.
           occurrences.push({
             id: open.id, kind: open.kind, digest: open.digest, teiDigest: open.teiDigest,
-            status: 'unterminated-occurrence'
+            status: OccurrenceStatus.UNTERMINATED
           });
           open = null;
           index -= 1;
@@ -315,7 +355,7 @@ function parseDocument(text) {
           digest: open.digest,
           teiDigest: open.teiDigest,
           status: open.digest && currentDigest !== open.digest ?
-            'authorEditedGeneratedBlock' : 'intact',
+            OccurrenceStatus.AUTHOR_EDITED : OccurrenceStatus.INTACT,
           currentDigest,
           startLine: open.startLine + 1,
           endLine: index - 1
@@ -329,7 +369,7 @@ function parseDocument(text) {
         // end marker. Report the open one first, then open the new one.
         occurrences.push({
           id: open.id, kind: open.kind, digest: open.digest, teiDigest: open.teiDigest,
-          status: 'unterminated-occurrence'
+          status: OccurrenceStatus.UNTERMINATED
         });
         open = null;
         index -= 1;
@@ -350,7 +390,7 @@ function parseDocument(text) {
     if (end) {
       occurrences.push({
         id: end[1], kind: '', digest: '', teiDigest: '',
-        status: 'unterminated-end-without-begin'
+        status: OccurrenceStatus.END_WITHOUT_BEGIN
       });
       continue;
     }
@@ -369,7 +409,7 @@ function parseDocument(text) {
   if (open !== null) {
     occurrences.push({
       id: open.id, kind: open.kind, digest: open.digest, teiDigest: open.teiDigest,
-      status: 'unterminated-occurrence'
+      status: OccurrenceStatus.UNTERMINATED
     });
   }
   return { header, occurrences, authorLines, lineCount: lines.length };
@@ -594,7 +634,7 @@ function resumeDocument({ documentPath, io = fs, session = null }) {
     .filter(occurrence => expected.length > 0 && !expected.includes(occurrence.id))
     .map(occurrence => occurrence.id);
   const edited = parsed.occurrences
-    .filter(occurrence => occurrence.status === 'authorEditedGeneratedBlock')
+    .filter(occurrence => occurrence.status === OccurrenceStatus.AUTHOR_EDITED)
     .map(occurrence => occurrence.id);
   return {
     kind: 'sho-draft-resume',
@@ -624,6 +664,8 @@ module.exports = {
   DRAFT_SCHEMA,
   DRAFT_EFFECT,
   DOCUMENT_MARKER_SCHEMA,
+  OccurrenceStatus,
+  allOccurrenceStatuses,
   DraftDocumentError,
   unwrapDraft,
   parseDraft,

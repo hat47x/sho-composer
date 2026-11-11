@@ -10,8 +10,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  DRAFT_SCHEMA, DraftDocumentError, parseDraft, renderDocument, parseDocument,
-  authorText, openDraft, saveDocument, resumeDocument
+  DRAFT_SCHEMA, DraftDocumentError, OccurrenceStatus, allOccurrenceStatuses,
+  parseDraft, renderDocument, parseDocument, authorText, openDraft, saveDocument,
+  resumeDocument
 } = require('../src/document-draft.cjs');
 const tmp = name => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sho-doc-')), name);
 
@@ -102,6 +103,198 @@ function sampleDraft() {
     ],
     authorityLimits: ['draft-is-a-derived-read-only-projection', 'consumer-save-is-not-tei-model-ingestion']
   };
+}
+
+// ---------------------------------------------------------------------------
+// Occurrence status enum (T-03)
+// ---------------------------------------------------------------------------
+
+test('the occurrence status set is closed and named', () => {
+  const want = [
+    'intact',
+    'authorEditedGeneratedBlock',
+    'unterminated-occurrence',
+    'unterminated-end-without-begin',
+    'mismatched-end-marker'
+  ];
+  assert.deepEqual(allOccurrenceStatuses().sort(), want.sort());
+  assert.equal(OccurrenceStatus.INTACT, 'intact');
+  assert.equal(OccurrenceStatus.AUTHOR_EDITED, 'authorEditedGeneratedBlock');
+  assert.equal(OccurrenceStatus.UNTERMINATED, 'unterminated-occurrence');
+  assert.equal(OccurrenceStatus.END_WITHOUT_BEGIN, 'unterminated-end-without-begin');
+  assert.equal(OccurrenceStatus.MISMATCHED_END, 'mismatched-end-marker');
+});
+
+test('every occurrence status resume reports is in the closed set', () => {
+  const documentPath = tmp('statuses.md');
+  openDraft({ draft: sampleDraft(), documentPath });
+  const report = resumeDocument({ documentPath });
+  const allowed = new Set(allOccurrenceStatuses());
+  for (const occurrence of report.occurrences) {
+    assert.ok(allowed.has(occurrence.status),
+      `status ${occurrence.status} is outside the closed set`);
+  }
+});
+
+test('an unterminated occurrence uses the enum value, not prose', () => {
+  const text = renderDocument(parseDraft(sampleDraft()));
+  const broken = text.replace('<!-- /sho:occurrence id="occ-table-1" -->', '');
+  const parsed = parseDocument(broken);
+  const table = parsed.occurrences.find(o => o.id === 'occ-table-1');
+  assert.equal(table.status, OccurrenceStatus.UNTERMINATED);
+});
+
+test('an end marker without a begin marker uses the enum value', () => {
+  const text = renderDocument(parseDraft(sampleDraft()));
+  const broken = text.replace('<!-- sho:occurrence id="occ-table-1" kind="table"',
+    '<!-- /sho:occurrence id="occ-orphan" -->\n<!-- sho:occurrence id="occ-table-1" kind="table"');
+  const parsed = parseDocument(broken);
+  const orphan = parsed.occurrences.find(o => o.id === 'occ-orphan');
+  assert.equal(orphan.status, OccurrenceStatus.END_WITHOUT_BEGIN);
+});
+
+// ---------------------------------------------------------------------------
+// Diagram and CRUD-row structural preservation (T-01)
+// ---------------------------------------------------------------------------
+
+// A draft carrying a diagram occurrence. The structure is opaque to SHO: it is
+// stored and re-hashed, never laid out, drawn or edited.
+function diagramDraft() {
+  const draft = sampleDraft();
+  draft.occurrences.push({
+    occurrenceId: 'occ-diagram-1',
+    kind: 'diagram',
+    subjectRefs: [{ kind: 'semantic-data', id: 'sales.order' }],
+    generationConditions: {
+      generator: 'tei.internal.documentdraft',
+      generatorVersion: 'v0',
+      rule: 'diagram-structure-v0',
+      inputDigests: { modelRevision: 'sha256:' + 'd'.repeat(64) }
+    },
+    content: {
+      diagram: {
+        nodes: [
+          { id: 'semantic-data:sales.order', kind: 'data' },
+          { id: 'semantic-data:customer.customer', kind: 'data' }
+        ],
+        edges: [
+          {
+            id: 'edge-1', from: 'semantic-data:sales.order',
+            to: 'semantic-relation:sales.order.customer',
+            relation: 'refers-to', resolution: 'resolved'
+          }
+        ],
+        coverage: 'partial-projection'
+      }
+    },
+    contentDigest: 'sha256:' + '9'.repeat(64)
+  });
+  return draft;
+}
+
+test('a diagram occurrence round-trips byte for byte', () => {
+  const documentPath = tmp('diagram.md');
+  const draft = parseDraft(diagramDraft());
+  const opened = openDraft({ draft, documentPath });
+  assert.equal(opened.status, 'created');
+  const report = resumeDocument({ documentPath });
+  assert.equal(report.status, 'read');
+  const diagram = report.occurrences.find(o => o.id === 'occ-diagram-1');
+  assert.ok(diagram, 'the diagram occurrence is missing');
+  assert.equal(diagram.status, OccurrenceStatus.INTACT);
+});
+
+test('an edit inside a diagram block is reported, not repaired', () => {
+  const documentPath = tmp('diagram-edit.md');
+  openDraft({ draft: parseDraft(diagramDraft()), documentPath });
+  const text = fs.readFileSync(documentPath, 'utf8');
+  const edited = text.replace('"coverage": "partial-projection"', '"coverage": "author-changed"');
+  fs.writeFileSync(documentPath, edited, 'utf8');
+  const report = resumeDocument({ documentPath });
+  const diagram = report.occurrences.find(o => o.id === 'occ-diagram-1');
+  assert.equal(diagram.status, OccurrenceStatus.AUTHOR_EDITED);
+  // The other generated blocks are untouched by that edit.
+  for (const occurrence of report.occurrences) {
+    if (occurrence.id === 'occ-diagram-1') continue;
+    assert.equal(occurrence.status, OccurrenceStatus.INTACT, occurrence.id);
+  }
+});
+
+test('SHO never renders or emits a diagram image', () => {
+  const documentPath = tmp('diagram-norender.md');
+  openDraft({ draft: parseDraft(diagramDraft()), documentPath });
+  const text = fs.readFileSync(documentPath, 'utf8');
+  // No raster or vector output is produced from a diagram occurrence: the block
+  // holds the structural JSON only.
+  assert.ok(!/\.(png|jpe?g|svg|webp)/i.test(text), 'a diagram produced an image reference');
+  assert.ok(text.includes('図面Occurrence'));
+  assert.ok(text.includes('"coverage": "partial-projection"'));
+});
+
+test('a table row subject list survives a save and is not re-resolved', () => {
+  const documentPath = tmp('rowsubjects.md');
+  const draft = parseDraft(rowSubjectDraft());
+  assert.equal(openDraft({ draft, documentPath }).status, 'created');
+  const saved = saveDocument({ documentPath, note: '\n- 著者の確認。\n' });
+  assert.equal(saved.status, 'saved');
+  const text = fs.readFileSync(documentPath, 'utf8');
+  // The row's origin identity is visible in the document, exactly as the draft
+  // stated it, and nothing was resolved or completed on the SHO side.
+  assert.ok(text.includes('行ごとの元Identity:'));
+  assert.ok(text.includes('- create: semantic-data:sales.order, application:order_entry'));
+  const report = saved.document;
+  assert.equal(report.authorEditedGeneratedBlocks.length, 0);
+  for (const occurrence of report.occurrences) {
+    assert.equal(occurrence.status, OccurrenceStatus.INTACT, occurrence.id);
+  }
+});
+
+// A draft carrying a CRUD matrix whose rows name their origin subjects, the way
+// TEI's crud-table stage produces it.
+function rowSubjectDraft() {
+  const draft = sampleDraft();
+  draft.documentKind = 'crud-table';
+  draft.scope = { application: 'order_entry', crudRule: 'tei.operations.operation-surface/v0' };
+  draft.occurrences = [
+    {
+      occurrenceId: 'occ-explanation-1',
+      kind: 'explanation',
+      subjectRefs: [{ kind: 'application', id: 'order_entry' }],
+      generationConditions: {
+        generator: 'tei.internal.documentdraft', generatorVersion: 'v0',
+        rule: 'application-crud-overview-v0',
+        inputDigests: { modelRevision: 'sha256:' + 'd'.repeat(64) }
+      },
+      content: { text: 'アプリケーション order_entry のCRUD操作の一覧です。' },
+      contentDigest: 'sha256:' + '1'.repeat(64)
+    },
+    {
+      occurrenceId: 'occ-table-1',
+      kind: 'table',
+      subjectRefs: [{ kind: 'application', id: 'order_entry' }],
+      generationConditions: {
+        generator: 'tei.internal.documentdraft', generatorVersion: 'v0',
+        rule: 'crud-matrix-v0',
+        inputDigests: { modelRevision: 'sha256:' + 'd'.repeat(64) }
+      },
+      content: {
+        table: {
+          caption: 'order_entry のCRUD操作',
+          header: ['操作', '対象データ', '由来', '自律', '根拠', '実装'],
+          rows: [
+            ['list', 'sales.order', 'derived', 'unattended', 'sha256:' + 'a'.repeat(64), ''],
+            ['create', 'sales.order', 'derived', 'attended', 'sha256:' + 'a'.repeat(64), 'sales.order.create']
+          ],
+          rowSubjects: [
+            [{ kind: 'semantic-data', id: 'sales.order' }, { kind: 'application', id: 'order_entry' }],
+            [{ kind: 'semantic-data', id: 'sales.order' }, { kind: 'application', id: 'order_entry' }]
+          ]
+        }
+      },
+      contentDigest: 'sha256:' + '2'.repeat(64)
+    }
+  ];
+  return draft;
 }
 
 // ---------------------------------------------------------------------------
