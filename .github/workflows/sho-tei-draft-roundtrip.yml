@@ -1,0 +1,161 @@
+name: SHO to TEI document draft round trip (synthetic only)
+
+# Cross-repository qualification for the TEI -> SHO document draft integration.
+#
+# This job runs the REAL TEI CLI and the REAL SHO CLI against ONE synthetic
+# Workspace in a single attempt:
+#
+#   tei model document-draft (element / crud-table / specification)
+#     -> SHO bin/sho-doc.cjs open / save / resume
+#     -> tei model document-reconcile
+#
+# The runner is scripts/tei-sho-draft-roundtrip-p0.cjs in this repository, and it
+# clones the TEI side at a PINNED commit. The direction is deliberate: the
+# mirrored job (TEI's CI checking out SHO) would need a credential for this
+# private repository, and a workflow that cannot authenticate is a job that
+# silently proves nothing. tei-platform is public, so this direction needs no
+# secret at all.
+#
+# The pin is deliberately not "latest": moving it is a reviewed change that must
+# be justified in the PR, and the receipt from the new pair must be read before
+# the pin moves. A breaking change on the TEI side fails here instead of
+# silently changing the contract.
+#
+# What a green job proves: this SHO commit still completes the attempt against
+# the pinned TEI commit, and the receipt keeps its claim ceilings (no model
+# ingestion, no meaning acceptance).
+# What it does NOT prove: Owner meaning acceptance, TEI Studio embedding,
+# *.tei.md ingestion, product E2E, or delivery.
+
+on:
+  push:
+    branches: [feat/tei-document-draft-core-20261111]
+    paths:
+      - .github/workflows/sho-tei-draft-roundtrip.yml
+      - scripts/tei-sho-draft-roundtrip-p0.cjs
+      - bin/sho-doc.cjs
+      - src/document-draft.cjs
+      - src/g2-document.cjs
+      - test/tei-sho-roundtrip.test.cjs
+      - package.json
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/sho-tei-draft-roundtrip.yml
+      - scripts/tei-sho-draft-roundtrip-p0.cjs
+      - bin/sho-doc.cjs
+      - src/document-draft.cjs
+      - src/g2-document.cjs
+      - test/tei-sho-roundtrip.test.cjs
+      - package.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sho-tei-draft-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Test-only pin. Update it only with a PR that states why, and re-read the
+  # receipt from the new pair before moving it. Never follow "latest" implicitly.
+  TEI_PIN: '9482b85adbbe1273a94708eb27994116af1b4fad'
+  TEI_REPO: 'hat47x/tei-platform'
+
+jobs:
+  round-trip:
+    name: Real TEI CLI and real SHO CLI in one attempt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact SHO candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Go and Node
+        uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
+        with:
+          go-version: '1.27.x'
+          cache: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Install exact pinned SHO dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Clone the pinned public TEI commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          tei="${RUNNER_TEMP:?}/tei-pinned"
+          git clone --quiet --no-checkout "https://github.com/${TEI_REPO}.git" "$tei"
+          git -C "$tei" checkout --quiet "${TEI_PIN}"
+          test "$(git -C "$tei" rev-parse HEAD)" = "${TEI_PIN}"
+          test -f "$tei/cmd/tei/main.go"
+          test -f "$tei/go.mod"
+          printf 'tei=%s\n' "$tei" >> "$GITHUB_ENV"
+
+      - name: Run the real cross-repository round trip
+        id: roundtrip
+        shell: bash
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          receipt="${RUNNER_TEMP:?}/roundtrip-receipt.json"
+          node scripts/tei-sho-draft-roundtrip-p0.cjs --tei "$tei" > "$receipt"
+          cat "$receipt"
+          printf 'receipt=%s\n' "$receipt" >> "$GITHUB_OUTPUT"
+
+      - name: Assert the receipt keeps its claim ceilings
+        shell: bash
+        env:
+          RECEIPT: ${{ steps.roundtrip.outputs.receipt }}
+          TEI_PIN: ${{ env.TEI_PIN }}
+          EXPECTED_SHO_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 - "$RECEIPT" "$TEI_PIN" "$EXPECTED_SHO_HEAD" <<'PY'
+          import json, pathlib, sys
+          # The receipt carries Japanese strings, so read it as UTF-8 rather than
+          # the platform default. utf-8-sig also tolerates a leading BOM, which a
+          # shell redirect may add.
+          receipt = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8-sig'))
+          tei_pin, sho_head = sys.argv[2], sys.argv[3]
+          assert receipt['kind'] == 'sho-tei-draft-roundtrip-receipt', receipt['kind']
+          # The pair is the one this job pinned, not whatever the runner found.
+          assert receipt['teiHead'] == tei_pin, (receipt['teiHead'], tei_pin)
+          assert receipt['shoHead'] == sho_head, (receipt['shoHead'], sho_head)
+          checks = receipt['checks']
+          for name, value in checks.items():
+              assert value is True, f'check {name} is not true'
+          required = {
+              'teiElementDraftProduced', 'teiCRUDDraftProduced',
+              'shoOpenCreatedDocument', 'shoSaveWithAuthorNote',
+              'shoResumeAllOccurrencesIntact', 'saveClaimedNoModelIngestion',
+              'reconcileCurrentBeforeChange', 'reconcileStaleAfterChange',
+              'matrixReportedContentChange', 'authorNoteSurvivedModelChange',
+              'storedDraftNotRewritten', 'semanticSourceUnchanged',
+          }
+          missing = required - set(checks)
+          assert not missing, f'receipt is missing checks: {sorted(missing)}'
+          # The claim ceilings must stay false. A green job is not acceptance.
+          for name, value in receipt['claims'].items():
+              assert value is False, f'claim {name} became true'
+          for not_run in ['Owner による意味受理', 'TEI Studio からの実組込み']:
+              assert not_run in receipt['notRun'], f'notRun is missing {not_run}'
+          print('round-trip receipt verified at the pinned pair; '
+                'no model ingestion, no meaning acceptance, no product E2E')
+          PY
+
+      - name: Upload the receipt even on failure
+        if: ${{ always() && steps.roundtrip.outputs.receipt != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sho-tei-draft-roundtrip
+          path: ${{ steps.roundtrip.outputs.receipt }}
+          if-no-files-found: warn
+          retention-days: 7
