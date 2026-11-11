@@ -67,7 +67,13 @@ Receipt は [handoff-harness-switch-trial-receipt-2026-11-11.json](handoff-harne
 ## 資格の上限（NOT RUN）
 
 - 両Harnessでの **Product Skill の実ロード**（`otherHarnessSkillLoad: not-run`）
-- 別Harnessの **MCP経路**（`otherHarnessMcpPath: not-run`）
+- 別Harnessの **MCP経路**（`otherHarnessMcpPath: not-run`）。**G5-N4**：
+  MCP の Tool 一覧・Revision・実 grant は別記録が必要であり、CLI-only 経路の
+  PASS を MCP の PASS に読み替えない。MCP 経路で本試験を実行する場合は、
+  `--harness-b-argv` に MCP を叩く client を渡すのではなく、**MCP 経路専用の
+  別Runner** を作り、negotiated Revision・Tool 名/schema・実 grant・
+  実 effect receipt を列として記録すること。CLI の結果と MCP の結果は
+  **同じ検査として合算しない**。
 - **実Host Grant・OS/Network egress**の強制（TAI #232 / TEI #2515 の担当）
 - **原本Sourceの読み取り**・**意味受理**（`originalSourcesRead:false`・`meaningAccepted:false`）
 - Harness A のSession履歴に残る情報がHarness B に引き継がれないことの**全Sink観測**。本試験は「票をファイルから独立に再読取した」ことだけを示す。
