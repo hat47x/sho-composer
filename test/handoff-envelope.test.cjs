@@ -845,3 +845,64 @@ test('G5: harness-switch runner is opt-in, syntactically valid and argv-only', (
     assert.match(denied.stderr, /--harness-b-argv/);
   }
 });
+test('G2-fix: a symlink is refused by the pre-open lstat even where O_NOFOLLOW is unavailable', () => {
+  // On Windows O_NOFOLLOW does not exist, so a followed descriptor would hide
+  // the link. GitHub's Windows runners can create symlinks and this machine
+  // cannot, so the refusal is verified through a mocked lstat instead of a real
+  // link. What is under test is the ORDER: refuse on lstat BEFORE opening.
+  const directory = scratch();
+  try {
+    const ticketPath = writePair(directory);
+    const original = fs.lstatSync;
+    fs.lstatSync = (target) => {
+      const result = original(target);
+      if (path.resolve(String(target)) === path.resolve(ticketPath)) {
+        return { isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false, size: 0 };
+      }
+      return result;
+    };
+    try {
+      expectRejection(ticketPath, 'handoff-symlink', /symbolic/);
+    } finally {
+      fs.lstatSync = original;
+    }
+    // The mock is gone: the same path is received normally again.
+    const receipt = receiveHandoff(ticketPath);
+    assert.equal(receipt.status, 'received');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G2-fix: the object read is the one the descriptor describes, not a re-resolved path', () => {
+  // The read must come from the opened descriptor. A mock that reports a
+  // regular file on lstat but a directory on fstat must be refused, proving the
+  // fstat of the DESCRIPTOR is what governs the type we read.
+  const directory = scratch();
+  try {
+    const ticketPath = writePair(directory);
+    const originalOpen = fs.openSync;
+    const originalFstat = fs.fstatSync;
+    let fd = null;
+    fs.openSync = (target, flags) => {
+      fd = originalOpen(target, flags);
+      return fd;
+    };
+    fs.fstatSync = (descriptor) => {
+      if (descriptor === fd) {
+        return { isSymbolicLink: () => false, isFile: () => false, isDirectory: () => true, size: 100 };
+      }
+      return originalFstat(descriptor);
+    };
+    try {
+      expectRejection(ticketPath, 'handoff-not-a-file', /regular file/);
+    } finally {
+      fs.fstatSync = originalFstat;
+      fs.openSync = originalOpen;
+    }
+    const receipt = receiveHandoff(ticketPath);
+    assert.equal(receipt.status, 'received');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

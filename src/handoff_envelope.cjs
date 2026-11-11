@@ -54,14 +54,27 @@ function findAuthorityBearingKey(value, currentPath = '$') {
   return null;
 }
 
-// Bounded read of a regular file, using the SAME descriptor-based posture as
-// the Reader's own inspect path (bin/sho-inspect.cjs). lstat-then-readFileSync
-// is a check-then-use pair: the path can be swapped between the two calls and
-// the read would silently follow the new object. Opening the descriptor once
-// and reading from that descriptor keeps the object we actually inspected.
+// Bounded read of a regular file. The object we READ comes from the descriptor
+// we opened, so the type and size we enforce are the ones we actually read
+// (lstat-then-readFileSync is a check-then-use pair: the path can be swapped
+// between the two calls). Symlinks are refused in addition, using lstat, because
+// O_NOFOLLOW is not available on Windows and a followed descriptor would
+// otherwise hide the link. The lstat result is used ONLY to refuse, never to
+// decide what to read.
 // On POSIX a nonblocking open lets us reject a FIFO before it blocks; Windows
 // keeps its previous flags because named pipes need their own gate.
 function readBoundedRegularFile(filename, maxBytes, notFoundCode) {
+  let linkStat;
+  try {
+    linkStat = fs.lstatSync(filename);
+  } catch (error) {
+    const code = (error && error.code) || '';
+    if (code === 'ENOENT') throw new HandoffError(notFoundCode, 'not found');
+    throw new HandoffError('handoff-read-failed', String((error && error.message) || error));
+  }
+  if (linkStat.isSymbolicLink()) {
+    throw new HandoffError('handoff-symlink', 'symbolic links are not accepted');
+  }
   let fd;
   try {
     const flags = process.platform === 'win32' ? 'r' :
