@@ -692,3 +692,136 @@ test('G2: writeHandoffReceipt refuses a receipt that claims authority or accepte
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+// ---------------------------------------------------------------------------
+// G3: a TEI read-only observation can be cited from a ticket, and the consumer
+// carries the observation surface (`basis`) and the exact digest verbatim.
+// Nothing here treats the citation as accepted meaning or a current-source proof.
+// ------------------------------------------------------------------------
+
+const TEI_BASIS = 'tei.cli.model/v0';
+const TEI_WORLD_FINGERPRINT = 'sha256:' + 'a'.repeat(64);
+const TEI_AUTHORITY_LIMITS = [
+  'catalog-is-a-derived-read-only-projection',
+  'source-references-are-navigation-not-edit-or-acceptance-authority',
+  'model-revision-does-not-authorize-source-writes',
+];
+
+test('G3: a cited TEI observation keeps its basis, digest and authorityLimits', () => {
+  const directory = scratch();
+  try {
+    const citing = ticket();
+    citing.references = [
+      {
+        kind: 'handoff-payload',
+        locator: PAYLOAD_NAME,
+        digest: `sha256:${PAYLOAD_SHA256}`,
+        note: '票と同梱されるpayload。',
+      },
+      {
+        kind: 'producer-source',
+        locator: 'sui-sensemaking:document:sui-sho-p0-cross-product-synthetic',
+        digest: null,
+        note: '原本はSUIが保持する。',
+      },
+      {
+        kind: 'tei-readonly-observation',
+        locator: 'tei:tei.cli.model/v0:application:order_entry',
+        digest: TEI_WORLD_FINGERPRINT,
+        note: 'TEI read-only CLIの観測。',
+      },
+    ];
+    const limitation = 'TEI catalogは派生read-only投影であり、実行権限を与えない。 ' +
+      `authorityLimits=[${TEI_AUTHORITY_LIMITS.join(', ')}]`;
+    citing.evidence = [
+      {
+        claim: 'TEI参照Workspaceのread-only catalogに subject application/order_entry が存在する',
+        basis: TEI_BASIS,
+        observedAt: '2026-11-11T00:00:00.000Z',
+        limitation,
+      },
+    ];
+    const receipt = receiveHandoff(writePair(directory, citing));
+    assert.equal(receipt.status, 'received');
+    // basis は落とさない。落とすと観測を再発見できない。
+    assert.equal(receipt.carriedForward.evidence[0].basis, TEI_BASIS);
+    assert.equal(receipt.carriedForward.evidence[0].observedAt, '2026-11-11T00:00:00.000Z');
+    // authorityLimits は limitation に全て残る。
+    for (const limit of TEI_AUTHORITY_LIMITS) {
+      assert.match(receipt.carriedForward.evidence[0].limitation, new RegExp(limit));
+    }
+    // digest は逐語で運ぶ。null は null のまま。
+    const teiRef = receipt.carriedForward.references
+      .find((reference) => reference.kind === 'tei-readonly-observation');
+    assert.equal(teiRef.digest, TEI_WORLD_FINGERPRINT);
+    assert.equal(teiRef.locator, 'tei:tei.cli.model/v0:application:order_entry');
+    const producerRef = receipt.carriedForward.references
+      .find((reference) => reference.kind === 'producer-source');
+    assert.equal(producerRef.digest, null);
+    assert.equal(receipt.ticket.disclosure.rawSource, 'not-exportable');
+    // 観測を意味受理として扱わない。
+    assert.equal(receipt.claims.meaningAccepted, false);
+    assert.equal(receipt.claims.originalSourcesRead, false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G3: an unknown reference kind is carried, not rejected', () => {
+  const directory = scratch();
+  try {
+    const future = ticket();
+    future.references = [
+      ...future.references,
+      {
+        kind: 'sei-observation',
+        locator: 'sei:semantic-reference:v1alpha1:decision:1',
+        digest: null,
+        note: '将来の製品観測。Consumerは意味を知らないが根拠を落とさない。',
+      },
+    ];
+    const receipt = receiveHandoff(writePair(directory, future));
+    assert.equal(receipt.status, 'received');
+    // 受領は成功し、未知のkindはreferencesに残る（拒否しない）。
+    const unknownRef = receipt.carriedForward.references
+      .find((reference) => reference.kind === 'sei-observation');
+    assert.ok(unknownRef, 'an unknown reference kind must be carried, not dropped');
+    assert.equal(unknownRef.locator, 'sei:semantic-reference:v1alpha1:decision:1');
+    assert.equal(receipt.ticket.producer, 'sui-sensemaking');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G3: a malformed reference digest is rejected before interpretation', () => {
+  const directory = scratch();
+  try {
+    for (const digest of ['not-a-digest', 'sha256:XYZ', 'md5:' + '0'.repeat(32)]) {
+      const broken = ticket();
+      broken.references = [
+        { kind: 'tei-readonly-observation', locator: 'tei:x', digest, note: 'x' },
+      ];
+      expectRejection(writePair(directory, broken),
+        'handoff-invalid-digest:references[].digest', /sha256:<64 lowercase hex> or null/);
+    }
+    // 欠落digestはnullとして運ぶ。推測しない。
+    const missing = ticket();
+    missing.references = [{ kind: 'tei-readonly-observation', locator: 'tei:x', note: 'x' }];
+    const receipt = receiveHandoff(writePair(directory, missing));
+    assert.equal(receipt.status, 'received');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G3: an evidence entry without basis is rejected instead of silently dropped', () => {
+  const directory = scratch();
+  try {
+    const broken = ticket();
+    broken.evidence = [
+      { claim: 'x', observedAt: '2026-11-11T00:00:00.000Z', limitation: 'y' },
+    ];
+    expectRejection(writePair(directory, broken), 'handoff-missing-field:evidence[].basis', /basis/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

@@ -221,13 +221,31 @@ function validateHandoffEnvelope(value) {
       byteLength,
       sha256: requireSha256(payload.sha256, 'payload.sha256'),
     },
-    references: requireArray(value.references, 'references').map((entry) => ({
-      kind: requireText(entry && entry.kind, 'references[].kind'),
-      locator: requireText(entry && entry.locator, 'references[].locator'),
-      note: requireText(entry && entry.note, 'references[].note'),
-    })),
+    references: requireArray(value.references, 'references').map((entry) => {
+      // G3: the digest is what lets a later reader find the exact observation
+      // again (a TEI worldFingerprint, for example). It is carried verbatim:
+      // an absent digest stays `null` instead of being guessed, and a present
+      // one must be a well-formed sha256 -- a malformed digest is not "close
+      // enough".
+      const digest = entry && entry.digest;
+      if (digest !== null && digest !== undefined && !SHA256_PATTERN.test(String(digest))) {
+        throw new HandoffError(`handoff-invalid-digest:references[].digest`,
+          'references[].digest must be sha256:<64 lowercase hex> or null');
+      }
+      return {
+        kind: requireText(entry && entry.kind, 'references[].kind'),
+        locator: requireText(entry && entry.locator, 'references[].locator'),
+        digest: digest === undefined ? null : digest,
+        note: requireText(entry && entry.note, 'references[].note'),
+      };
+    }),
     evidence: requireArray(value.evidence, 'evidence').map((entry) => ({
       claim: requireText(entry && entry.claim, 'evidence[].claim'),
+      // G3: `basis` names the exact observation surface (for example
+      // `tei.cli.model/v0`). Dropping it would leave a claim with no way to
+      // find the observation again, so it is required and carried verbatim.
+      basis: requireText(entry && entry.basis, 'evidence[].basis'),
+      observedAt: requireText(entry && entry.observedAt, 'evidence[].observedAt'),
       limitation: requireText(entry && entry.limitation, 'evidence[].limitation'),
     })),
     unresolved: requireArray(value.unresolved, 'unresolved').map((entry) => ({
@@ -375,6 +393,10 @@ function receiveHandoff(ticketPath, { harness = null, sessionLabel = null } = {}
     checks,
     carriedForward: {
       task: ticket.task,
+      // G3: references are carried verbatim so a later reader can find the
+      // exact observation again (and so an unknown kind is preserved rather
+      // than dropped). They remain references, never accepted meaning.
+      references: ticket.references,
       evidence: ticket.evidence,
       unresolved: ticket.unresolved,
       usageRestrictions: ticket.usageRestrictions,
