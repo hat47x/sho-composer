@@ -60,8 +60,8 @@ Ubuntu・Windowsとも **completed/success**、fail 0。
 
 ### ローカル（Windows、Node v24.19.0）
 
-- `npm test`：**64 tests / 60 pass / 0 fail / 4 skip**（skipはPOSIX専用FIFO 2件とSUI opt-in H1 1件などOS依存）。
-- 既存experiments（G2-P Planner／G2-W1 Writer／Save As preflight／E0-MAP）：**62 tests / 59 pass / 0 fail / 3 skip** で退行なし。
+- `npm test`：**64 tests / 60〜61 pass / 0 fail / 3〜4 skip**。skipはPOSIX専用FIFO（D17・R17-03）とSUI opt-in H1。加えてD05は**当該FSが`dev/ino`を区別して観測できる場合だけ**競合を検出する合格条件とし、観測不能なら`t.skip`する（既存W15と同じ扱い）。よってskip数は実行ごとに3〜4で変動する。
+- 既存experiments（G2-P Planner／G2-W1 Writer／Save As preflight／E0-MAP）：**62 tests / 59〜61 pass / 0 fail / 1〜3 skip** で退行なし。
 
 **誤認防止**：CI成功は「このcommitの試験が再現された」ことの証拠であり、**製品受入・Owner受理・正式Writer完成ではない**。WindowsのD17・Reader/POSIX FIFO系SKIPは、Windows Named Pipeや全特殊Fileの安全性を主張しない。
 
