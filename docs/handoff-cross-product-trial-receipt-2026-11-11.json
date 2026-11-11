@@ -1,8 +1,8 @@
 {
   "scope": "synthetic-two-product-one-handoff",
   "claim": "qualified-read-only-handoff-receipt",
-  "suiHead": "3f624cb6b6b7f64e19af98c72907dea2698177df",
-  "shoHead": "6d2d28b619a88fbdfaf6854d46821a1185ee0999",
+  "suiHead": "c94d679a0f5f8f56462c23e8dd9cd9eab4dcb6f4",
+  "shoHead": "0ab9c68aec42fea5a6026b2520ab980263cf829c",
   "node": "24.19.0",
   "platform": "win32",
   "producer": {
@@ -70,6 +70,11 @@
       "id": "disclosure-scope-widened",
       "ok": true,
       "detail": "handoff-disclosure-scope-unknown"
+    },
+    {
+      "id": "receipt-returned-and-reviewed",
+      "ok": true,
+      "detail": "receipt sha256 sha256:2dace5dc..., reviewed matched, overwrite refused"
     }
   ],
   "claims": {
@@ -80,6 +85,7 @@
     "partialReceiptFailsClosed": true,
     "conversationHistoryNotTransferred": true,
     "authorityNotSmuggleable": true,
+    "receiptReturnedAndIndependentlyReviewed": true,
     "originalSourcesRead": false,
     "sourceRevisionCurrent": false,
     "meaningAccepted": false,

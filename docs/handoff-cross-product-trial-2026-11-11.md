@@ -45,16 +45,42 @@ node scripts/handoff-cross-product.cjs --sui-frontend '<ABSOLUTE_SUI_CHECKOUT>/0
 | 票の改変 | `producer.grant` を足すと `handoff-authority-field` | 権限の密輸を拒否 |
 | 会話履歴の主張 | `conversationHistory.included=true` は `handoff-conversation-history` | 履歴移行をHandoffと認めない |
 | 開示Scopeの拡大 | `disclosure.scope=public` は `handoff-disclosure-scope-unknown` | 未知のScopeを安全側へ読み替えない |
+| **受領Receiptの返送（G2）** | `--receipt-out` で書出したReceiptを、実SUIモジュールが票digestで独立に照合する。二度目は `handoff-receipt-exists` で拒否 | 上書きしない。Receiptの自己申告を信用しない |
+
+### G2：Receiptの返送とProducer側の独立照合
+
+`--receipt-out <absolute-dir>` を明示したときだけ、受領Receiptを1ファイル書出す。
+
+- 未指定なら**1ファイルも作らない**（stdoutのみ）。
+- 書出しは `wx`（新規作成のみ）。同名があれば既存を上書きせず `handoff-receipt-exists`。
+- 受領が失敗した場合（payload不一致など）はReceiptを作らない。失敗にReceiptを付けない。
+- 出力先は**絶対パスの実ディレクトリ**のみ。相対Path・不存在・symlink・通常ファイルを拒否する。
+- `handoffId` はbare filenameのみ。`../` 等でpathを組み立てない。
+- 書出したbytesを独立に再読取し、同一であることを確認する（`readBackVerified=true`）。
+
+Producer（SUI）側は `handoff_receipt_review.ts` で独立に照合する。票digestは**呼び出し側が自分の票から計算**して渡し、Receiptの自己申告を使わない。
+
+| Receiptの状態 | Producer側の判定 |
+| --- | --- |
+| 票digestが一致 | `matched` |
+| 別の票を指す | `mismatch` |
+| `claims.meaningAccepted` / `sourceRevisionCurrent` が true | `claim-not-accepted` |
+| `authorityCarried`・`writerInvoked`・`externalDisclosure`・`sessionInheritedAuthority`・`conversationHistoryIncluded`・`originalSourcesRead`・`externalSourcesAcquired` が true | `receipt-authority` |
+| 権限系keyがどこかに出現 | `receipt-authority` |
+| 未知のclaim | `matched` のまま `unknownClaims` に載せる（拒否しない） |
+| 必須claimの欠落・schema/status不正 | `receipt-invalid` |
+
+Runnerの観測 `receipt-returned-and-reviewed` がこの往復を実測する。
 
 ## 試験記録（2026-11-11 実実行）
 
 実行結果のJSONは [handoff-cross-product-trial-receipt-2026-11-11.json](handoff-cross-product-trial-receipt-2026-11-11.json)。
 
-- SUI HEAD `d0854891e19f283162cd1f15253bd08f567ca9e7`（Producer入力3ファイルはピン留めblobと一致・未変更）、SHO HEAD `ea93d892ed06358e59c4738330fad9c01dfb696b`（tracked clean）
+- SUI HEAD `c94d679a0f5f8f56462c23e8dd9cd9eab4dcb6f4`（Producer入力3ファイルはピン留めblobと一致・未変更）、SHO HEAD `0ab9c68aec42fea5a6026b2520ab980263cf829c`（tracked clean）
   - Receipt の `shoHead` は**実行時点**のHEAD。Receiptファイル自身は同一commitで追加されるため、commit後のHEADはReceiptの値と一致しない。一致を要求する場合は Runner を再実行して齟齬を記録する。
   - 来歴ゲートは**repo全体のHEAD一致ではなくProducer入力のblobピン**。無関係な開発中commitで試験が不成立にならない一方、Producerコードが変わると崩れる。
 - Node v24.19.0／Windows／markdown-it 14.3.3
-- 9件の観測すべて ok。Receipt の `claims` は `realProductProducer/Consumer=true`、`independentReread=true`、`harnessSwitchDoesNotAmplify=true`、`partialReceiptFailsClosed=true`、`conversationHistoryNotTransferred=true`、`authorityNotSmuggleable=true`
+- 10件の観測すべて ok。Receipt の `claims` は `realProductProducer/Consumer=true`、`independentReread=true`、`harnessSwitchDoesNotAmplify=true`、`partialReceiptFailsClosed=true`、`conversationHistoryNotTransferred=true`、`authorityNotSmuggleable=true`、`receiptReturnedAndIndependentlyReviewed=true`
 - 同時に `originalSourcesRead=false`・`sourceRevisionCurrent=false`・`meaningAccepted=false`・`seiDecisionAccepted=false`・`currentHostGrantVerified=false`・`timeOfCheckToUseLockVerified=false`・`writerInvoked=false`・`externalDisclosure=false`
 
 ## 資格の上限
