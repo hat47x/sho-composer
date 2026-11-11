@@ -53,8 +53,10 @@ external AI connections are deliberately **not** part of this slice
 
 The Ubuntu and Windows CI jobs for this slice pass with zero failures at the
 recorded commit (Reader regression 21/22 and 20/22 pass with OS-specific
-skips, document session 20/20 and 19/20, reference register 13/13, CLI 14/14).
-A green job is **not** product acceptance or Owner approval.
+skips, document session 20/20 and 19/20, reference register 13/13, authoring
+CLI 14/14 on Ubuntu and 13/14 on Windows, where the single skip is the
+conditional `dev/ino` case C11). A green job is **not** product acceptance or
+Owner approval.
 
 ### Continuing the work
 

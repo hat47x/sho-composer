@@ -42,6 +42,7 @@
 | R05 | 外部URL | fetcher未設定なら`refused`。明示fetcherでのみ取得 |
 | R07 | Review current→別bytes→stale、withdrawn→bytes復帰 | withdrawnは**復活しない**（A→B→Aで自動再資格化しない） |
 | C02 | 別Processでreplace→verify | 保存Receiptのsha/byteLengthと実disk読取が一致（再起動） |
+| C10〜C13 | **CLIプロセス境界**から外部同時変更・同bytes別File差替え・部分書込・rename失敗を注入 | exit 3（書込み0・元File保持）／exit 4（候補残存・元File不変）。製品コードにフック無し |
 
 ## 4. 実測
 
@@ -54,7 +55,7 @@ Ubuntu・Windowsとも **completed/success**、fail 0。
 | 既存G1b Reader回帰 | 22 tests / **21 pass / 0 fail / 1 skip** | 22 tests / **20 pass / 0 fail / 2 skip** | OS固有の既存SKIPをPASSとしない |
 | G2 Document Session | 20 tests / **20 pass / 0 fail** | 20 tests / **19 pass / 0 fail / 1 skip** | Windows skipはD17（POSIX FIFO専用） |
 | G2 Reference Register | 13 tests / **13 pass / 0 fail** | 13 tests / **13 pass / 0 fail** | — |
-| G2 Authoring CLI | 9 tests / **9 pass / 0 fail** | 9 tests / **9 pass / 0 fail** | 別Process往復を含む |
+| G2 Authoring CLI | 14 tests / **14 pass / 0 fail** | 14 tests / **13 pass / 0 fail / 1 skip** | Windows skipはC11（当該FSが`dev/ino`を区別して観測できない条件付きskip） |
 
 `node --version` はCIで22。実Job logの `# tests / # pass / # fail / # skipped` を直接読んだ。
 
