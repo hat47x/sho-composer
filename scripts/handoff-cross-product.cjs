@@ -388,6 +388,69 @@ function main(rawSui, rawTei) {
         detail: `TEI ${teiHead.slice(0, 8)}, worldFingerprint ${worldFingerprint.slice(0, 15)}..., ` +
           `authorityLimits ${authorityLimits.length} kept, basis tei.cli.model/v0`,
       };
+
+      // ---- G3 negative cases, injected one at a time into the REAL emit ----
+      const teiNegatives = [];
+      const teiTicket = JSON.parse(fs.readFileSync(teiTicketPath, 'utf8'));
+      const emitWith = (mutate) => {
+        const broken = JSON.parse(JSON.stringify(teiTicket));
+        mutate(broken);
+        fs.writeFileSync(teiTicketPath, JSON.stringify(broken, null, 2) + '\n');
+        return runConsumer(teiTicketPath);
+      };
+      const restoreTeiTicket = () => fs.writeFileSync(teiTicketPath, JSON.stringify(teiTicket, null, 2) + '\n');
+
+      // N1: a digest that is not a sha256 is rejected before interpretation.
+      expectRejected(emitWith((broken) => {
+        broken.references.find((reference) => reference.kind === 'tei-readonly-observation').digest =
+          String(worldFingerprint).replace('sha256:', '');
+      }), 'handoff-invalid-digest:references[].digest');
+      teiNegatives.push('invalid-digest');
+      restoreTeiTicket();
+
+      // N2: an empty limitation drops the observation's authority limits.
+      expectRejected(emitWith((broken) => { broken.evidence[0].limitation = ''; }),
+        'handoff-missing-field:evidence[].limitation');
+      teiNegatives.push('empty-limitation');
+      restoreTeiTicket();
+
+      // N3: the basis is the observation surface. Without it the citation is
+      //     no longer findable, so it is rejected rather than silently carried.
+      expectRejected(emitWith((broken) => { delete broken.evidence[0].basis; }),
+        'handoff-missing-field:evidence[].basis');
+      teiNegatives.push('missing-basis');
+      restoreTeiTicket();
+
+      // N4: an observation must not be promoted to "verified".
+      const promotedClaim = emitWith((broken) => {
+        broken.evidence[0].claim = 'TEI参照Workspaceのcatalogは検証済みである';
+      });
+      const promoted = expectReceived(promotedClaim);
+      // The consumer cannot detect a wrong claim by itself -- that is exactly
+      // the point: the receipt must not turn it into accepted meaning.
+      if (promoted.claims.meaningAccepted !== false) {
+        throw new Error('a promoted claim was reported as accepted meaning');
+      }
+      teiNegatives.push('promotion-not-accepted');
+      restoreTeiTicket();
+
+      // N5: an unknown reference kind is carried, never silently dropped.
+      const unknownKind = expectReceived(emitWith((broken) => {
+        broken.references.push({
+          kind: 'sei-observation',
+          locator: 'sei:semantic-reference/v1alpha1:decision:1',
+          digest: null,
+          note: '将来の製品観測。意味を知らないが根拠を落とさない。',
+        });
+      }));
+      if (!unknownKind.carriedForward.references.some((reference) => reference.kind === 'sei-observation')) {
+        throw new Error('an unknown reference kind was dropped');
+      }
+      teiNegatives.push('unknown-kind-carried');
+      restoreTeiTicket();
+
+      teiObservation.detail += `; negatives ${teiNegatives.join('/')}`;
+      teiObservation.negatives = teiNegatives;
     }
     observations.push({ id: 'tei-readonly-observation-cited', ok: teiObservation.state !== 'not-run', ...teiObservation });
 
