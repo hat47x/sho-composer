@@ -5,6 +5,52 @@ The G1b read-only Research Index CLI is **present on main**, as tracked in
 It is a minimal headless Markdown link index, **not** a finished Composer,
 Editor, Writer, or broadly accepted public API. Original source bytes are authoritative.
 
+## G2 authoring candidate (one document, raw bytes)
+
+A **first, narrow G2 slice** is on this branch: `src/g2-document.cjs`,
+`src/g2-references.cjs` and `bin/sho-edit.cjs` open **one** local Markdown
+document, keep the author's raw bytes as the editing source of truth, save it,
+close it and reopen it. See
+[plan/design/SHO_G2_W2_DOCUMENT_SESSION_MIN_2026-11.md](plan/design/SHO_G2_W2_DOCUMENT_SESSION_MIN_2026-11.md).
+
+```bash
+node bin/sho-edit.cjs open note.md
+node bin/sho-edit.cjs replace note.md --old "旧" --new "新"
+node bin/sho-edit.cjs noop note.md
+node bin/sho-edit.cjs references note.md --root .
+node bin/sho-edit.cjs acquire note.md --ordinal 1 --root .
+node bin/sho-edit.cjs verify note.md --expect-sha <hex>
+```
+
+What this demonstrates, and what it does **not**:
+
+- Markdown raw bytes stay authoritative. Incomplete Markdown, undefined
+  references, BOM, CRLF/LF/CR mixes, unknown fences, HTML comments and a
+  missing final newline survive a save byte-for-byte. Nothing is reformatted,
+  completed or regenerated on the editing path.
+- A no-change save performs **zero physical writes** (no write open, no
+  temporary file, no rename).
+- Disk revision, the in-edit dirty buffer and the post-save revision are kept
+  apart, and `revision` stays `'unknown'` because no Storage version/fence/CAS
+  exists yet.
+- An external editor's concurrent change is detected before publication and
+  the save is **refused without writing**; A→B→A on the same inode is still
+  undetectable and is not claimed as unchanged history.
+- A failed save never silently rolls back: partial candidates are reported as
+  `needs-reconciliation` with their retained path.
+- References keep intended source, nominal resolved target, fetched bytes,
+  declared/observed fingerprints and review currency in separate fields.
+  Acquisition is **explicit and bounded only**; heavy sources (Excel, PDF, web
+  pages) are stubs that never expand while editing, and a lost reference never
+  blocks saving the working document.
+
+This is **not** an Editor host, a Storage transaction, an atomic/durable
+publish guarantee, crash recovery, a reference resolver for MMI/TEI/OKF, an
+external delivery path, or Owner acceptance. TEI Studio integration and
+external AI connections are deliberately **not** part of this slice
+([SHO #19](https://github.com/hat47x/sho-composer/issues/19),
+[SHO #20](https://github.com/hat47x/sho-composer/issues/20)).
+
 ## Reproduce
 
 Node.js 22 or later:

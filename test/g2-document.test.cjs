@@ -1,0 +1,500 @@
+'use strict';
+// SHO G2 document session acceptance tests.
+//
+// Independent expectations are written out as explicit byte concatenations or
+// explicit literal strings. The implementation's own receipt is never used to
+// build the expectation.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const {
+  openDocument, DocumentError, sha256Hex, MAX_DOCUMENT_BYTES
+} = require('../src/g2-document.cjs');
+
+const utf8 = str => Buffer.from(str, 'utf8');
+const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
+function setup(t, raw) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-g2-doc-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const doc = path.join(root, 'note.md');
+  fs.writeFileSync(doc, raw);
+  return { root, doc };
+}
+
+// A raw draft with everything the first cut must not "fix": BOM, mixed
+// newline styles, an undefined reference, an HTML comment, an unknown fence,
+// multibyte text and no final newline.
+function rawDraft() {
+  return Buffer.concat([
+    BOM,
+    utf8('# 起草\r\n\r\n'),
+    utf8('<!-- 執筆メモ: 未整理 -->\n'),
+    utf8('- [A](a.md) and [missing][no-ref]\r\n'),
+    utf8('- 日本語と🐻の行\n'),
+    utf8('```graphviz\n'),
+    utf8('digraph { a -> b }\n'),
+    utf8('```\r\n'),
+    utf8('- 同URLの別掲載 [A](a.md)')
+  ]);
+}
+
+function countingIo(extra = {}) {
+  const opened = [];
+  const writes = [];
+  const io = {
+    ...fs,
+    constants: fs.constants,
+    openSync(file, flags, ...rest) {
+      opened.push({ file: String(file), flags });
+      return fs.openSync(file, flags, ...rest);
+    },
+    writeSync(fd, buffer, offset, length, position) {
+      writes.push({ bytes: length });
+      return fs.writeSync(fd, buffer, offset, length, position);
+    }
+  };
+  return { io, opened, writes, ...extra };
+}
+
+test('D01 open -> edit -> save -> close -> reopen keeps the author bytes exact', t => {
+  const raw = rawDraft();
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  assert.equal(session.disk.bomPresent, true);
+  assert.equal(session.disk.eol.mixed, true);
+  assert.equal(session.disk.eol.crlf, 4);
+  assert.equal(session.disk.eol.lf, 4);
+  assert.equal(session.disk.eol.trailingNewline, false);
+  assert.equal(session.textMode, 'utf-8-exact');
+  assert.equal(session.isDirty(), false);
+  assert.equal(session.disk.revision, 'unknown');
+
+  const edit = session.replaceText({
+    oldText: '日本語と🐻の行', newText: '日本語と熊の行'
+  });
+  assert.equal(edit.occurrenceCount, 1);
+  assert.equal(session.isDirty(), true);
+  assert.equal(session.bufferGeneration, 1);
+
+  const replaced = utf8('日本語と🐻の行');
+  const at = raw.indexOf(replaced);
+  assert.equal(at >= 0, true);
+  const expected = Buffer.concat([
+    raw.subarray(0, at), utf8('日本語と熊の行'), raw.subarray(at + replaced.length)
+  ]);
+  assert.equal(session.getBytes().equals(expected), true);
+
+  const receipt = session.save();
+  assert.equal(receipt.status, 'saved');
+  assert.equal(receipt.reason, 'explicit-save');
+  assert.equal(receipt.effect, 'source-file-replaced');
+  assert.equal(receipt.readbackVerified, true);
+  assert.equal(receipt.writeCount, 1);
+  assert.equal(receipt.revision, 'unknown');
+  assert.equal(receipt.candidate.sha256, sha256Hex(expected));
+  assert.equal(fs.readFileSync(doc).equals(expected), true);
+
+  const closed = session.close();
+  assert.equal(closed.dirtyAtClose, false);
+  assert.equal(closed.savedSha256, sha256Hex(expected));
+  assert.throws(() => session.getText(), { code: 'document-closed' });
+
+  const reopened = openDocument({ path: doc });
+  assert.equal(reopened.disk.sha256, sha256Hex(expected));
+  assert.equal(reopened.disk.byteLength, expected.length);
+  assert.equal(reopened.disk.bomPresent, true);
+  assert.equal(reopened.disk.eol.mixed, true);
+  assert.equal(reopened.disk.eol.trailingNewline, false);
+  assert.equal(reopened.getText().includes('熊の行'), true);
+  assert.equal(reopened.getText().includes('🐻'), false);
+  reopened.close();
+});
+
+test('D02 no-change save performs zero physical writes and leaves the file untouched', t => {
+  const raw = rawDraft();
+  const { doc, root } = setup(t, raw);
+  const before = fs.statSync(doc);
+  const { io, writes, opened } = countingIo();
+  const session = openDocument({ path: doc, io });
+  const receipt = session.save({ reason: 'no-change' });
+  assert.equal(receipt.status, 'saved');
+  assert.equal(receipt.reason, 'no-change');
+  assert.equal(receipt.effect, 'no-physical-write');
+  assert.equal(receipt.writeCount, 0);
+  assert.equal(writes.length, 0);
+  assert.equal(opened.filter(x => x.flags !== fs.constants.O_RDONLY &&
+    x.flags !== (fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)).length, 0);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['note.md']);
+  const after = fs.statSync(doc);
+  assert.equal(after.mtimeMs, before.mtimeMs);
+  assert.equal(after.size, before.size);
+  session.close();
+});
+
+test('D03 external editor change between open and save is a conflict with no write', t => {
+  const raw = rawDraft();
+  const { doc, root } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: '同URLの別掲載', newText: '同URLの三掲載' });
+  // A second editor rewrites the document on disk.
+  fs.writeFileSync(doc, utf8('# 外部エディターの変更\n'));
+  const external = fs.readFileSync(doc);
+  const { io, writes } = countingIo();
+  const receipt = session.save({ reason: 'after-external-change' });
+  assert.equal(receipt.status, 'conflict');
+  assert.equal(receipt.reason, 'source-changed-since-open');
+  assert.equal(receipt.effect, 'no-write');
+  assert.equal(writes.length, 0);
+  assert.equal(fs.readFileSync(doc).equals(external), true);
+  assert.deepEqual(fs.readdirSync(root).sort(), ['note.md']);
+  // The dirty buffer survives the refused save.
+  assert.equal(session.isDirty(), true);
+  assert.equal(session.getText().includes('三掲載'), true);
+  session.close();
+});
+
+test('D04 A-B-A rewrite of the same file is not detected and is not claimed as history', t => {
+  const raw = rawDraft();
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: 'digraph { a -> b }', newText: 'digraph { a -> c }' });
+  const before = fs.readFileSync(doc);
+  // Same inode: change and change back before the save re-reads it.
+  fs.writeFileSync(doc, utf8('transient external edit'));
+  assert.equal(fs.readFileSync(doc).equals(before), false);
+  fs.writeFileSync(doc, before);
+  const receipt = session.save();
+  assert.equal(receipt.status, 'saved');
+  assert.equal(receipt.revision, 'unknown');
+  assert.equal(receipt.coverage.abaRewriteDetected, false);
+  assert.equal(receipt.coverage.storageVersionFenceProvided, false);
+  session.close();
+});
+
+test('D05 same bytes under a different file identity is refused before any write', t => {
+  const raw = rawDraft();
+  const { doc, root } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  const openedIdentity = session.disk.fileIdentity;
+  session.replaceText({ oldText: 'digraph { a -> b }', newText: 'digraph { a -> c }' });
+  // The path now names a different regular file with identical bytes.
+  const replacement = path.join(root, 'replacement.md');
+  fs.renameSync(doc, replacement);
+  fs.copyFileSync(replacement, doc);
+  const current = fs.statSync(doc);
+  const distinguishable = openedIdentity && Number.isSafeInteger(current.ino) &&
+    current.ino > 0 &&
+    (openedIdentity.dev !== current.dev || openedIdentity.ino !== current.ino);
+  if (!distinguishable) {
+    session.close();
+    t.skip('This filesystem does not expose distinguishable stable dev/ino for this case');
+    return;
+  }
+  const receipt = session.save();
+  assert.equal(receipt.status, 'conflict');
+  assert.equal(receipt.reason, 'source-file-identity-changed');
+  assert.equal(receipt.effect, 'no-write');
+  assert.equal(fs.readFileSync(doc).equals(raw), true);
+  assert.equal(fs.readFileSync(replacement).equals(raw), true);
+  session.close();
+});
+
+test('D06 partial write keeps the candidate for reconciliation and never deletes it', t => {
+  const raw = rawDraft();
+  const { doc, root } = setup(t, raw);
+  let writes = 0;
+  const io = {
+    ...fs,
+    constants: fs.constants,
+    writeSync(fd, buffer, offset, length, position) {
+      writes += 1;
+      if (writes === 1) {
+        return fs.writeSync(fd, buffer, offset, Math.min(length, 11), position);
+      }
+      const error = new Error('injected partial write failure');
+      error.code = 'EIO';
+      throw error;
+    }
+  };
+  const session = openDocument({ path: doc, io });
+  session.replaceText({ oldText: 'digraph { a -> b }', newText: 'digraph { a -> c }' });
+  const expected = session.getBytes();
+  const receipt = session.save();
+  assert.equal(receipt.status, 'needs-reconciliation');
+  assert.equal(receipt.reason, 'io-failed');
+  assert.equal(receipt.effect, 'candidate-file-may-exist');
+  assert.equal(receipt.errorCode, 'EIO');
+  assert.equal(receipt.failedStage, 'write');
+  assert.equal(typeof receipt.candidatePath, 'string');
+  assert.equal(fs.existsSync(receipt.candidatePath), true);
+  assert.equal(fs.readFileSync(receipt.candidatePath).length, 11);
+  assert.equal(fs.readFileSync(doc).equals(raw), true);
+  assert.equal(expected.length > 11, true);
+  // No silent cleanup, retry or promotion of the partial file.
+  const names = fs.readdirSync(root).sort();
+  assert.equal(names.includes(path.basename(receipt.candidatePath)), true);
+  assert.equal(names.includes('note.md'), true);
+  session.close();
+});
+
+test('D07 failed rename keeps the candidate and leaves the source document intact', t => {
+  const raw = rawDraft();
+  const { doc } = setup(t, raw);
+  const io = {
+    ...fs,
+    constants: fs.constants,
+    renameSync(from, to) {
+      const error = new Error('injected rename failure');
+      error.code = 'EACCES';
+      throw error;
+    }
+  };
+  const failing = openDocument({ path: doc, io });
+  failing.replaceText({ oldText: 'digraph { a -> b }', newText: 'digraph { a -> c }' });
+  const receipt = failing.save();
+  assert.equal(receipt.status, 'needs-reconciliation');
+  assert.equal(receipt.reason, 'io-failed');
+  assert.equal(receipt.failedStage, 'publish-rename');
+  assert.equal(receipt.errorCode, 'EACCES');
+  assert.equal(fs.existsSync(receipt.candidatePath), true);
+  assert.equal(fs.readFileSync(receipt.candidatePath).equals(failing.getBytes()), true);
+  assert.equal(fs.readFileSync(doc).equals(raw), true);
+  failing.close();
+});
+
+test('D08 candidate readback mismatch stops publication', t => {
+  const raw = rawDraft();
+  const { doc } = setup(t, raw);
+  let tempOpens = 0;
+  const io = {
+    ...fs,
+    constants: fs.constants,
+    openSync(file, flags, ...rest) {
+      const fd = fs.openSync(file, flags, ...rest);
+      if (String(file).includes('.sho-tmp-')) {
+        tempOpens += 1;
+        // The independent candidate readback is the second open of that path.
+        if (tempOpens === 2) fs.writeFileSync(file, utf8('tampered candidate'));
+      }
+      return fd;
+    }
+  };
+  const session = openDocument({ path: doc, io });
+  session.replaceText({ oldText: 'digraph { a -> b }', newText: 'digraph { a -> c }' });
+  const receipt = session.save();
+  assert.equal(receipt.status, 'needs-reconciliation');
+  assert.equal(receipt.reason, 'candidate-readback-mismatch');
+  assert.equal(receipt.effect, 'candidate-file-may-exist');
+  assert.equal(fs.readFileSync(doc).equals(raw), true);
+  assert.equal(fs.readFileSync(receipt.candidatePath, 'utf8'), 'tampered candidate');
+  session.close();
+});
+
+test('D09 a deleted reference target never blocks saving the working document', t => {
+  const raw = Buffer.concat([
+    utf8('# 参照\r\n\r\n- 表: ![[./data/requirements.csv#Sheet1|A1:G5]]\r\n'),
+    utf8('- リンク: [原本](source/original.md)\r\n')
+  ]);
+  const { doc, root } = setup(t, raw);
+  const source = path.join(root, 'source');
+  fs.mkdirSync(source);
+  fs.writeFileSync(path.join(source, 'original.md'), utf8('原本'));
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: 'リンク:', newText: '参照リンク:' });
+  // Both reference targets disappear before the save.
+  fs.rmSync(source, { recursive: true, force: true });
+  const receipt = session.save();
+  assert.equal(receipt.status, 'saved');
+  assert.equal(fs.readFileSync(doc).toString('utf8').includes('参照リンク:'), true);
+  session.close();
+});
+
+test('D10 open, edit and save never open a reference target', t => {
+  const raw = Buffer.concat([
+    utf8('# 参照\r\n\r\n- 表: ![[./data/requirements.csv#Sheet1|A1:G5]]\r\n'),
+    utf8('- リンク: [原本](source/original.md)\r\n'),
+    utf8('- 外部: [仕様](https://example.org/spec)\r\n')
+  ]);
+  const { doc, root } = setup(t, raw);
+  const source = path.join(root, 'source');
+  fs.mkdirSync(source);
+  fs.writeFileSync(path.join(source, 'original.md'), utf8('原本'));
+  const { io, opened } = countingIo();
+  const session = openDocument({ path: doc, io });
+  session.replaceText({ oldText: '表:', newText: '参照表:' });
+  session.replaceText({ oldText: '外部:', newText: '外部リンク:' });
+  const receipt = session.save();
+  assert.equal(receipt.status, 'saved');
+  const touched = opened.map(x => x.file);
+  assert.equal(touched.includes(path.join(source, 'original.md')), false);
+  assert.equal(touched.some(f => f.includes('requirements.csv')), false);
+  assert.equal(touched.some(f => f.includes('example.org')), false);
+  session.close();
+});
+
+test('D11 BOM survives an edit and the editor BOM view is explicit', t => {
+  const raw = Buffer.concat([BOM, utf8('# 題\r\n\r\n本文\r\n')]);
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  assert.equal(session.disk.bomOffsetBytes, 3);
+  const expected = Buffer.concat([BOM, utf8('# 題\r\n\r\n追記本文\r\n')]);
+  // The editor view keeps the BOM code point, so '本' is UTF-16 index 8.
+  session.splice({ startUtf16: 8, endUtf16: 8, text: '追記' });
+  assert.equal(session.getBytes().equals(expected), true);
+  session.save();
+  assert.equal(fs.readFileSync(doc).equals(expected), true);
+
+  const stripped = openDocument({ path: doc });
+  // strip-one maps an editor that does not display the BOM: the same document
+  // bytes, a view without the BOM code point, and its own UTF-16 offsets.
+  const expectedStripped = Buffer.concat([BOM, utf8('# 題\r\n\r\n追記->本文\r\n')]);
+  stripped.splice({
+    startUtf16: 9, endUtf16: 9, text: '->', bomView: 'strip-one'
+  });
+  assert.equal(stripped.getBytes().equals(expectedStripped), true);
+  stripped.close();
+
+  const noBomRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-g2-nobom-'));
+  t.after(() => fs.rmSync(noBomRoot, { recursive: true, force: true }));
+  const noBom = path.join(noBomRoot, 'plain.md');
+  fs.writeFileSync(noBom, utf8('plain\n'));
+  assert.throws(() => openDocument({ path: noBom }).splice({
+    startUtf16: 0, endUtf16: 0, text: 'x', bomView: 'strip-one'
+  }), { code: 'invalid-bom-profile' });
+});
+
+test('D12 mixed newline styles and a missing final newline are not normalized', t => {
+  const raw = utf8('a\r\nb\nc\rd');
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: 'b', newText: 'B' });
+  const expected = utf8('a\r\nB\nc\rd');
+  assert.equal(session.getBytes().equals(expected), true);
+  session.save();
+  assert.equal(fs.readFileSync(doc).equals(expected), true);
+  assert.equal(fs.readFileSync(doc).toString('utf8').endsWith('d'), true);
+  session.close();
+});
+
+test('D13 non UTF-8 documents stay editable as raw byte spans only', t => {
+  const raw = Buffer.concat([utf8('ok\n'), Buffer.from([0xff, 0xfe, 0x00]), utf8('tail')]);
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  assert.equal(session.textMode, 'raw-bytes-only');
+  assert.equal(session.disk.utf8Strict, false);
+  assert.throws(() => session.getText(), { code: 'text-view-unavailable' });
+  session.spliceBytes({
+    startByte: 3, endByte: 6, bytes: Buffer.from([0x80]), expectedBytes: raw.subarray(3, 6)
+  });
+  const expected = Buffer.concat([utf8('ok\n'), Buffer.from([0x80]), utf8('tail')]);
+  assert.equal(session.getBytes().equals(expected), true);
+  session.save();
+  assert.equal(fs.readFileSync(doc).equals(expected), true);
+  session.close();
+});
+
+test('D14 ambiguous and missing text fragments are refused, never guessed', t => {
+  const raw = utf8('- [A](x)\r\n- [A](x)\r\n');
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  assert.throws(() => session.replaceText({ oldText: '[A](x)', newText: '[B](y)' }),
+    { code: 'ambiguous-occurrence' });
+  assert.throws(() => session.replaceText({ oldText: 'nope', newText: 'x' }),
+    { code: 'fragment-not-found' });
+  assert.throws(() => session.replaceText({ oldText: '[A](x)', newText: '[B](y)', occurrence: 3 }),
+    { code: 'invalid-occurrence' });
+  session.replaceText({ oldText: '[A](x)', newText: '[B](y)', occurrence: 2 });
+  const expected = utf8('- [A](x)\r\n- [B](y)\r\n');
+  assert.equal(session.getBytes().equals(expected), true);
+  session.save();
+  assert.equal(fs.readFileSync(doc).equals(expected), true);
+  session.close();
+});
+
+test('D15 a selection that bisects a surrogate pair is rejected', t => {
+  const raw = utf8('🐻a');
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  assert.throws(() => session.splice({ startUtf16: 0, endUtf16: 1, text: 'x' }),
+    { code: 'split-surrogate' });
+  assert.equal(session.getBytes().equals(raw), true);
+  session.close();
+});
+
+test('D16 the edited document is bounded before any candidate file is created', t => {
+  const raw = Buffer.alloc(MAX_DOCUMENT_BYTES, 0x61);
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  assert.throws(() => session.spliceBytes({
+    startByte: 0, endByte: 1, bytes: utf8('bb'), expectedBytes: raw.subarray(0, 1)
+  }), { code: 'output-too-large' });
+  assert.equal(session.isDirty(), false);
+  assert.deepEqual(fs.readdirSync(path.dirname(doc)).sort(), ['note.md']);
+  assert.equal(fs.readFileSync(doc).equals(raw), true);
+  session.close();
+});
+
+test('D17 a writer-less FIFO is rejected without waiting for a writer', {
+  skip: process.platform === 'win32'
+}, t => {
+  const { doc, root } = setup(t, utf8('x'));
+  const fifo = path.join(root, 'input.pipe');
+  const made = spawnSync('mkfifo', [fifo], { encoding: 'utf8' });
+  assert.equal(made.status, 0, made.stderr);
+  assert.throws(() => openDocument({ path: fifo }), { code: 'unsupported-input-type' });
+  assert.equal(fs.existsSync(doc), true);
+});
+
+test('D18 explicit draft save-as creates a new file and never touches the source', t => {
+  const raw = rawDraft();
+  const { doc, root } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: 'digraph { a -> b }', newText: 'digraph { a -> c }' });
+  const draft = path.join(root, 'draft.md');
+  const receipt = session.saveDraftAs({ draftPath: draft });
+  assert.equal(receipt.status, 'saved');
+  assert.equal(receipt.effect, 'draft-file-created-readback-verified');
+  assert.equal(receipt.coverage.sourceDocumentOverwritten, false);
+  assert.equal(fs.readFileSync(draft).equals(session.getBytes()), true);
+  assert.equal(fs.readFileSync(doc).equals(raw), true);
+  const second = session.saveDraftAs({ draftPath: draft });
+  assert.equal(second.status, 'rejected');
+  assert.equal(second.reason, 'draft-exists');
+  assert.equal(fs.readFileSync(draft).equals(session.getBytes()), true);
+  assert.throws(() => session.saveDraftAs({ draftPath: doc }), { code: 'same-target' });
+  session.close();
+});
+
+test('D19 typed open failures are distinct', t => {
+  const { root } = setup(t, utf8('x'));
+  assert.throws(() => openDocument({ path: path.join(root, 'missing.md') }),
+    { code: 'not-found' });
+  assert.throws(() => openDocument({ path: root }), { code: 'unsupported-input-type' });
+  assert.throws(() => openDocument({}), { code: 'invalid-path' });
+  assert.throws(() => openDocument({ path: 'x', maxBytes: 0 }), { code: 'invalid-limit' });
+});
+
+test('D20 a separate process reopens the saved document with the saved digest', t => {
+  const raw = rawDraft();
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: '日本語と🐻の行', newText: '日本語と熊の行' });
+  const receipt = session.save();
+  session.close();
+  const cli = path.resolve(__dirname, '../bin/sho-edit.cjs');
+  const result = spawnSync(process.execPath, [
+    cli, 'verify', doc,
+    '--expect-sha', receipt.saved.sha256,
+    '--expect-bytes', String(receipt.saved.byteLength)
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout);
+  assert.equal(parsed.status, 'reopened');
+  assert.equal(parsed.matches.sha256, true);
+  assert.equal(parsed.matches.byteLength, true);
+  assert.equal(parsed.revision, 'unknown');
+});

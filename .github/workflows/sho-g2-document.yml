@@ -1,0 +1,53 @@
+name: SHO G2 document session / reference register (product candidate)
+
+on:
+  push:
+    branches:
+      - main
+      - feat/sho-g2-document-session-20261111
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'src/g2-document.cjs'
+      - 'src/g2-references.cjs'
+      - 'bin/sho-edit.cjs'
+      - 'test/g2-document.test.cjs'
+      - 'test/g2-references.test.cjs'
+      - 'test/g2-edit-cli.test.cjs'
+      - 'plan/design/SHO_G2_W2_DOCUMENT_SESSION_MIN_2026-11.md'
+      - 'package.json'
+      - '.github/workflows/sho-g2-document.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  document-session:
+    name: Document session, reference register and authoring CLI
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install exact pinned dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify runtime parser resolution
+        run: node -e "if (require('markdown-it/package.json').version !== '14.3.3') process.exit(2); console.log(process.versions.node, require.resolve('markdown-it'))"
+      - name: Existing Reader regression
+        run: npm run test:reader
+      - name: Document session open/edit/save/close/reopen
+        run: npm run test:document
+      - name: Reference register intended/resolved/fetched/fingerprint/review
+        run: npm run test:references
+      - name: Authoring CLI round trip across processes
+        run: npm run test:cli
+      - name: Explicit qualification limit
+        run: echo "One-document raw byte save/reopen, conflict refusal, no-op write 0 and explicit reference acquisition are demonstrated here. This is NOT an Editor host, a Storage version fence/CAS, an atomic/durable publish guarantee, crash recovery, a reference resolver for MMI/TEI/OKF, an external delivery path or Owner acceptance."
