@@ -73,9 +73,13 @@ expected results):
 - **A-01 root authorization** (`src/g2-authorization.cjs`):
   `--root <dir>` / `openDocument({ authorizedRoot })` resolves the root and
   the document through their real paths, refuses an outside-root open, and
-  re-checks the grant immediately before any candidate file is opened — a
-  symlinked parent swap becomes `conflict/resolved-path-changed` with zero
-  writes. This is a refusal check, **not** an OS permission model.
+  re-checks the grant immediately before any outcome is reported — a symlinked
+  parent swap becomes `conflict/resolved-path-changed` with zero writes. This
+  is a refusal check, **not** an OS permission model. The Grant is optional by
+  default (Owner-proxy decision, 2026-11-11); a caller that needs the hard
+  guarantee passes `--require-root` / `requireAuthorizedRoot`, which refuses to
+  open at all without a named root (`authorization-missing`). Every receipt
+  states `authorizedRootProvided` and `authorizationRequired`.
 - **A-02 candidate recovery** (`src/g2-recovery.cjs`, `sho-edit recover`):
   the temporary file a failed save leaves behind can be inspected, adopted to
   a **new** path (never over an existing file, never over the source) or
@@ -95,6 +99,18 @@ expected results):
 
 The Occurrence / Document Identity decision is proposed, not implemented: see
 [plan/design/ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md](plan/design/ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md).
+
+The other items that were waiting for an Owner decision are recorded as
+**Owner-proxy decisions** (the Owner asked for them to be decided on their
+behalf; they are not the Owner's own acceptance) in
+[plan/design/SHO_G2_OWNER_PROXY_DECISIONS_2026-11.md](plan/design/SHO_G2_OWNER_PROXY_DECISIONS_2026-11.md).
+In short: the Grant stays optional with a `--require-root` escape hatch; no
+persistent Occurrence/Document ID is issued; the temporary candidate keeps its
+current name and directory; the composite revision token is accepted but is
+never called a fence; and there is no autosave (an explicit draft save is the
+escape hatch). Editor technology and benchmark thresholds are deliberately
+**not** decided — they need measurement first, so only the decision procedure
+is fixed.
 
 Fault injection for the CLI is available without touching product code:
 

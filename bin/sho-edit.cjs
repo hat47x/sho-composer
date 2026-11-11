@@ -89,14 +89,19 @@ function documentProfile(session, extra = {}) {
 
 function commandOpen({ positional, flags }) {
   if (positional.length !== 1) {
-    return fail('usage', 'Usage: sho-edit open <document.md> [--root <dir>]');
+    return fail('usage', 'Usage: sho-edit open <document.md> [--root <dir>] [--require-root]');
   }
   const session = openDocument(withRoot(positional[0], flags));
   const profile = documentProfile(session, {
     authorization: session.grant ? {
+      authorizedRootProvided: true,
+      authorizationRequired: session.requireAuthorizedRoot,
       authorizedRootReal: session.grant.real,
       resolvedDocumentReal: session.resolvedRealPath
-    } : { authorizedRootProvided: false }
+    } : {
+      authorizedRootProvided: false,
+      authorizationRequired: session.requireAuthorizedRoot
+    }
   });
   process.stdout.write(JSON.stringify(profile, null, 2) + '\n');
   session.close();
@@ -105,7 +110,17 @@ function commandOpen({ positional, flags }) {
 
 function withRoot(documentPath, flags) {
   const root = typeof flags.root === 'string' ? flags.root : null;
-  return root ? { path: documentPath, authorizedRoot: root } : { path: documentPath };
+  // Decision (Owner proxy, 2026-11-11): a Grant stays OPTIONAL by default, and
+  // `--require-root` asks for the hard guarantee instead. Without a root the
+  // save is refused with `authorization-missing` before anything is read.
+  const requireAuthorizedRoot = flags['require-root'] === true;
+  if (requireAuthorizedRoot && root === null) {
+    throw new DocumentError('authorization-missing',
+      '--require-root needs --root <dir>; an authorized root is required');
+  }
+  return root
+    ? { path: documentPath, authorizedRoot: root, requireAuthorizedRoot }
+    : { path: documentPath, requireAuthorizedRoot };
 }
 
 // ---- A-02 candidate recovery -------------------------------------------
@@ -192,7 +207,7 @@ function commandRelocate({ positional, flags }) {
 
 function commandReplace({ positional, flags }) {
   if (positional.length !== 1) {
-    return fail('usage', 'Usage: sho-edit replace <document.md> --old <text> --new <text> [--occurrence N] [--save-as <path>] [--root <dir>]');
+    return fail('usage', 'Usage: sho-edit replace <document.md> --old <text> --new <text> [--occurrence N] [--save-as <path>] [--root <dir>] [--require-root]');
   }
   if (typeof flags.old !== 'string' || typeof flags.new !== 'string') {
     return fail('usage', 'replace requires --old and --new text values');
@@ -222,7 +237,9 @@ function commandReplace({ positional, flags }) {
 }
 
 function commandNoop({ positional, flags }) {
-  if (positional.length !== 1) return fail('usage', 'Usage: sho-edit noop <document.md>');
+  if (positional.length !== 1) {
+    return fail('usage', 'Usage: sho-edit noop <document.md> [--root <dir>] [--require-root]');
+  }
   const session = openDocument(withRoot(positional[0], flags));
   const receipt = session.save({ reason: 'cli-no-change-save' });
   process.stdout.write(JSON.stringify({
@@ -236,7 +253,7 @@ function commandNoop({ positional, flags }) {
 
 function commandDraft({ positional, flags }) {
   if (positional.length !== 1 || typeof flags.out !== 'string') {
-    return fail('usage', 'Usage: sho-edit draft <document.md> --out <new-draft.md>');
+    return fail('usage', 'Usage: sho-edit draft <document.md> --out <new-draft.md> [--root <dir>] [--require-root]');
   }
   const session = openDocument(withRoot(positional[0], flags));
   if (typeof flags.old === 'string' && typeof flags.new === 'string') {
@@ -380,7 +397,8 @@ const TYPED_INPUT_CODES = new Set([
   'invalid-root', 'invalid-fetcher', 'invalid-review-status',
   // A-01/A-02/A-03 typed codes.
   'root-not-found', 'root-not-directory', 'root-resolve-failed',
-  'outside-authorized-root', 'authorization-indeterminate', 'invalid-grant',
+  'outside-authorized-root', 'authorization-indeterminate', 'authorization-missing',
+  'invalid-grant',
   'invalid-document-path', 'not-a-candidate', 'confirmation-required',
   'invalid-fetch-result', 'candidate-digest-mismatch'
 ]);

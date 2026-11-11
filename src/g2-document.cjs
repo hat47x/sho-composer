@@ -185,7 +185,10 @@ function checkBomView(bomView, bytes) {
 }
 
 class DocumentSession {
-  constructor({ filePath, requestedPath, io, maxBytes, disk, grant, resolvedRealPath }) {
+  constructor({
+    filePath, requestedPath, io, maxBytes, disk, grant, resolvedRealPath,
+    requireAuthorizedRoot = false
+  }) {
     this.path = filePath;
     this.requestedPath = requestedPath === undefined ? filePath : requestedPath;
     this.io = io;
@@ -193,10 +196,11 @@ class DocumentSession {
     // ---- authorization (A-01) --------------------------------------------
     // `grant` is the authorized root; `resolvedRealPath` is the real path of
     // this document as observed at open time. Both are re-checked before any
-    // candidate file is opened. Without a grant, the session may still be
-    // opened read-only but save() refuses to publish.
+    // outcome is reported. Without a grant the session keeps the pre-Grant
+    // behaviour, and every receipt says so explicitly.
     this.grant = grant || null;
     this.resolvedRealPath = resolvedRealPath || null;
+    this.requireAuthorizedRoot = requireAuthorizedRoot === true;
     // ---- R0: what the disk held when the document was opened -------------
     this.disk = {
       sha256: disk.sha256,
@@ -500,12 +504,14 @@ class DocumentSession {
       return {
         authorizedRootProvided: false,
         authorizationBasis: 'not-asserted-by-caller',
+        authorizationRequired: this.requireAuthorizedRoot === true,
         osPermissionModelDelegated: true
       };
     }
     return {
       authorizedRootProvided: true,
       authorizationBasis: 'explicit-root-realpath',
+      authorizationRequired: this.requireAuthorizedRoot === true,
       authorizedRootReal: this.grant.real,
       osPermissionModelDelegated: true,
       symlinkEscapeDetectedToRealPath: true,
@@ -958,13 +964,23 @@ class DocumentSession {
 }
 
 function openDocument({
-  path: filePath, io = fs, maxBytes = MAX_DOCUMENT_BYTES, requestedPath, authorizedRoot = null
+  path: filePath, io = fs, maxBytes = MAX_DOCUMENT_BYTES, requestedPath,
+  authorizedRoot = null, requireAuthorizedRoot = false
 } = {}) {
   if (typeof filePath !== 'string' || !filePath) {
     throw new DocumentError('invalid-path', 'A document path is required');
   }
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) {
     throw new DocumentError('invalid-limit', 'maxBytes must be a positive safe integer');
+  }
+  // Decision (Owner proxy, 2026-11-11): a Grant is OPTIONAL by default so the
+  // standalone single-document flow keeps working, and a caller that needs the
+  // hard guarantee asks for it with `requireAuthorizedRoot`. Refusing to save
+  // without a root by default would break the standalone path and the existing
+  // D01-D20 acceptance set, which the Owner has not accepted.
+  if (requireAuthorizedRoot === true && authorizedRoot === null) {
+    throw new DocumentError('authorization-missing',
+      'This session requires an authorized root; pass authorizedRoot');
   }
   let grant = null;
   if (authorizedRoot !== null) {
@@ -978,7 +994,7 @@ function openDocument({
     }
     // The document itself must already live inside the root that was named;
     // otherwise the caller is describing a root that does not cover it.
-    const decision = evaluateTarget(grant, filePath);
+    const decision = evaluateTarget(grant, filePath, { io });
     if (decision.status !== 'authorized') {
       throw new DocumentError(
         decision.status === 'refused' ? 'outside-authorized-root' : 'authorization-indeterminate',
@@ -1019,6 +1035,7 @@ function openDocument({
     maxBytes,
     grant,
     resolvedRealPath,
+    requireAuthorizedRoot,
     disk: {
       bytes,
       sha256: sha256Hex(bytes),

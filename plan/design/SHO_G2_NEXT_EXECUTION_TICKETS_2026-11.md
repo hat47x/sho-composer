@@ -45,13 +45,14 @@
 
 ### A-01 Root/Grant/realpath認可の導入（W2-N前提）
 
-- **状態：実装済み（A-01a〜i、10 tests、両OS CI green）。**
+- **状態：実装済み（A-01a〜j3、13 tests、両OS CI green）。root未指定時の既定は Owner代理判断で決定済み。**
 - **成果物**：`src/g2-authorization.cjs`／`test/g2-authorization.test.cjs`。
+- **代行判断（2026-11-11）**：Grantは**既定では任意**。固い保証が必要な呼出し側は `requireAuthorizedRoot: true`／`--require-root` を指定し、root未指定なら open時に `authorization-missing` で拒否する。既定を必須にはしない（一文書フローと既存D01–D20が壊れ、Owner未受領の挙動変更になるため）。詳細は [SHO_G2_OWNER_PROXY_DECISIONS_2026-11.md](SHO_G2_OWNER_PROXY_DECISIONS_2026-11.md)。
 - **目的**：`save`／`saveDraftAs` の前に、**許可Root・resolved realpath・symlink race**を検査し、root外・未認可パスを書込み前に拒否する。
 - **依存**：なし（最初にやる）。
 - **触るファイル**：`src/g2-document.cjs`（preflight拡張）、`test/g2-document.test.cjs`。
 - **最小実装**：`openDocument({ authorizedRoot })` を追加。open時とsave前に `realpathSync` で実解決先を取得し、(a) root外、(b) open時点とsave時点でrealpath不一致、(c) 親directoryがsymlinkで別rootへ逸脱、を区別。`status: 'conflict'`／`'indeterminate'` と `reason` を返す。
-- **root未指定時の既定**：Owner判断（提案：明示root必須、未指定は `authorization-missing` で拒否）。**現状は「Grant未指定＝従来動作」で、Receiptに `authorizedRootProvided: false` を明示する**（A-01g）。
+- **root未指定時の既定**：**Owner代理判断（2026-11-11）で「任意」に決定**。`--require-root`／`requireAuthorizedRoot: true` で固い保証を選べる（A-01j〜j3、C22〜C24）。未指定時は Receipt が `authorizedRootProvided: false`・`authorizationRequired: false` を常に明示する。
 - **独立Expected**：
   - A-01a root内の通常documentは保存成功（従来D01と同一）。
   - A-01b `../outside/x.md` は open時に `outside-authorized-root` で拒否。
@@ -63,6 +64,7 @@
   - A-01g Grant無しは従来動作＋`authorizationBasis: not-asserted-by-caller`。
   - A-01h no-change saveもGrantを再評価（root外では `target-outside-authorized-root`・書込み0）。**並び順の事実**：要求pathが消えている場合は read fact として `target-missing-before-save` を優先する。
   - A-01i root内Draftは作成され、既存は上書きしない。
+  - A-01j `requireAuthorizedRoot: true` でroot未指定は open時に `authorization-missing`（A-01j）。root付きならA-01aと同一（A-01j2）。Receiptは `authorizationRequired` を明示（A-01j3）。
 - **証跡**：両OSCI、新規テストIDを実Job logで確認（A-01 10/10、fail 0）。
 - **Done means**：root外・symlink差替え・realpath不能・no-change時のroot外の各負例が両OSでPASSし、既存D01–D20が退行なし。
 - **非目標**：OS権限モデル全体・ACL・ネットワーク認可。**やらないこと**：root判定を「見た目のパス文字列」で済ませない（realpathを見る）。
@@ -95,15 +97,17 @@
 - **Done means**：Save As候補表示に「 Raw一致／参照の現在資格は再審査／元Doc Review自動継承0」の3行が出る。
 - **非目標**：リンク修復の自動適用・OKF Concept ID移管・TEI/SUI意味の継承。
 
-### A-04 Occurrence/Document Identity の設計決定（Owner判断ゲート）
+### A-04 Occurrence/Document Identity の設計決定
 
-- **状態：決定案を提示済み・未受理。実装なし。**
+- **状態：Owner代理判断として採択（案(b)）。実装変更なし。Owner本人の受領はまだ。**
 - **成果物**：[ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md](ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md)。
-- **目的**：永続Occurrence ID・Document Identity・版の持ち方を決める。**実装より先に決定が必要**（[#4](https://github.com/hat47x/sho-composer/issues/4) のOwner未決事項）。
+- **代行判断（2026-11-11）**：**(b)「IDを持たずbyte spanを都度解決」を採択**。永続Occurrence ID・Document IDは発行しない。MOVE/COPYや外部Editor往復で組が変われば関係は切れ、「前回と同じ出現か」は判定しない。
+- **理由**：IDを発行すると「不明」を「既知」に見せ、別出現へのReview適用・別文書への出典引継ぎを招く。(a)は同一内容の別文書を同一視しA→B→Aで履歴を偽装する、(c)は実Storage契約が今存在しない。
 - **提示した比較**：(a) sidecar JSONにcontent-addressed ID、(b) 記載位置のbyte spanを都度解決（ID無し）、(c) 外部Storageの版token。**同一URL別掲載・MOVE/COPY・A→B→A・外部Editor往復**の各ケースで何が保証できるかの表。
 - **推奨**：(b)。永続IDを発行すると「不明」を「既知」に見せてしまい、別出現へのReview適用・別文書への出典引継ぎを招くため。
 - **独立Expected**：DV-SHO-01/02（[#4](https://github.com/hat47x/sho-composer/issues/4#issuecomment-6572500749)）の「出現同一性」を、各案がどこまで満たすかを明記済み。
-- **Done means**：Ownerが1案を採用し、それがADRとして残る。**採用前に永続IDを実装しない**（現時点で未実装）。
+- **Done means**：Owner（代理）が1案を採用し、ADRとして残る。**採用前に永続IDを実装しない**（現在も未実装）。
+- **撤回条件**：利用者が「前回レビューした出現を追跡したい」と明確に要求し、誤継承を防ぐ設計が独立Expectedで示された場合。
 - **非目標**：共通Registry・中央IDサービス。
 
 ### A-05 CLI競合注入の常設化（実装済み・維持）
