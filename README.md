@@ -75,6 +75,42 @@ SHO_TEST_HOOK=conflict-content SHO_TEST_TARGET=$PWD/note.md \
   --old "旧" --new "新"
 ```
 
+## G3 SUI round trip (candidate, no AI required)
+
+The first SHO ↔ [SUI Sensemaking](https://github.com/hat47x/sui-sensemaking)
+round trip is on main. A Markdown selection in SHO becomes a closed handoff
+envelope (`sho.sui.selection/v1`), SUI turns it into a structure draft and a
+loss-bearing Markdown outline candidate (`sui.sho.outline-candidate/v1`), and
+SHO receives that candidate as a **separate draft** or as an **explicit patch**
+after the author has seen the difference. Nothing is applied automatically.
+SHO's writing, saving and reopening keep working with SUI absent, offline or
+with AI turned off, and no network call exists in either direction.
+
+- `src/sui-handoff-common.cjs`, `src/sui-selection.cjs` and
+  `src/sui-candidate.cjs` hold the envelope contracts, the closed disclosure
+  scope and the adoption rules. The candidate payload is re-hashed instead of
+  trusted, a non-empty loss manifest is required, and a candidate built from an
+  older document revision is refused with **no write**.
+- `scripts/sui-sho-roundtrip-p0.cjs` runs one real round trip between the two
+  checkouts into a single ephemeral directory and prints a JSON receipt.
+  `test/sui-roundtrip.test.cjs` is the same attempt as an opt-in test that
+  **skips** in ordinary CI, and the runbook is
+  [docs/sui-sho-roundtrip-trial-2026-11.md](docs/sui-sho-roundtrip-trial-2026-11.md).
+
+What this does **not** establish: SUI's undisclosed cards, island titles, hold
+state and source references are never reconstructed on the SHO side. The loss
+manifest states what a projection cannot carry — Canvas coordinates, the
+candidate tree, multiple island membership, non-hierarchical relations,
+contradictions, holds, unresolved items and unverified sources — instead of
+flattening them into parent-child headings. `revision` stays `'unknown'`, so an
+A→B→A rewrite of the source document is undetectable and is reported as such.
+Product UI, external delivery, Owner meaning acceptance and the TEI connection
+are **not** part of this slice
+([SHO #19](https://github.com/hat47x/sho-composer/issues/19),
+[#31](https://github.com/hat47x/sho-composer/issues/31),
+[#32](https://github.com/hat47x/sho-composer/issues/32),
+[#33](https://github.com/hat47x/sho-composer/issues/33)).
+
 ## Reproduce
 
 Node.js 22 or later:
@@ -156,6 +192,9 @@ synthetic test fixtures, never to an author's Markdown file.
   is merged for fixed-fixture tests; the actual Producer→same-file→CLI **H1**
   was **SKIPPED** in recorded ordinary CI. SUI projection byte equality is not
   Source identity, TEI Meaning, or an external delivery receipt.
+- The reverse direction, **SHO→SUI→SHO**, is covered by the G3 round trip
+  above. Its opt-in test is skipped in ordinary CI, so a green job is not
+  evidence that the cross-repository attempt ran.
 - [SHO #20](https://github.com/hat47x/sho-composer/issues/20) treats
   external storage/transport Providers as **optional future integrations**,
   never a requirement for local Markdown read/edit. [TEI #3394](https://github.com/hat47x/tei-platform/issues/3394)
