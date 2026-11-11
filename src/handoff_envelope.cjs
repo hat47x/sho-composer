@@ -208,8 +208,26 @@ function validateHandoffEnvelope(value) {
     throw new HandoffError('handoff-payload-size-invalid',
       'payload.byteLength must be a non-negative safe integer');
   }
+  // A v1 consumer that knows only the v1 vocabulary used to drop unknown
+  // top-level fields silently. That loses evidence the ticket was carrying, so
+  // an extension added later would make past tickets lose their extra data
+  // without warning. Instead they are carried verbatim under `unknownFields`,
+  // and the receipt says they were not interpreted. Rejecting them would break
+  // forward compatibility; interpreting them would break the "unknown values
+  // stay unknown" invariant. Carrying is the only option that satisfies both.
+  const KNOWN_TOP_LEVEL = new Set([
+    'schema', 'handoffId', 'emittedAt', 'producer', 'consumer', 'purpose', 'task',
+    'target', 'revision', 'disclosure', 'payload', 'references', 'evidence',
+    'unresolved', 'usageRestrictions', 'obligations', 'dependenciesToConfirm',
+    'consumerRecheck', 'residualWork', 'transport', 'conversationHistory',
+  ]);
+  const unknownFields = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (!KNOWN_TOP_LEVEL.has(key)) unknownFields[key] = entry;
+  }
   return {
     schema: HANDOFF_SCHEMA,
+    unknownFields,
     handoffId: requireText(value.handoffId, 'handoffId'),
     emittedAt: requireText(value.emittedAt, 'emittedAt'),
     producer: {
@@ -405,6 +423,9 @@ function receiveHandoff(ticketPath, { harness = null, sessionLabel = null } = {}
         rawSource: ticket.disclosure.rawSource,
       },
       transport: ticket.transport,
+      // A v1 consumer that does not know a field still carries it, and says so.
+      // Dropping it would lose evidence the ticket was carrying.
+      unknownFields: ticket.unknownFields,
     },
     payload: {
       requestedPath: index.source.requestedPath,

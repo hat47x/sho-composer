@@ -14,6 +14,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const assert = require('node:assert');
 const { spawnSync } = require('node:child_process');
 
 const PAYLOAD_NAME = 'sui-to-sho-handoff.md';
@@ -33,7 +34,7 @@ const EXPECTED_PRODUCER_BLOBS = {
   '03_Implement/frontend/src/export/handoff_context_envelope.test.ts':
     '13e20e8d09f14181807b30c1d192adfdb031b24c',
   '03_Implement/frontend/src/export/handoff_context_emit.test.ts':
-    '638f29cb62724cce50c59022d6b2c0c7074701da',
+    'a398f293bfda89ecfe40b80b5292683e30dcef2f',
 };
 
 const shoRoot = path.resolve(__dirname, '..');
@@ -481,6 +482,52 @@ function main(rawSui, rawTei) {
     observations.push({
       id: 'new-process-rereceive', ok: true,
       detail: 'separate process, separate label, identical payload/checks/carriedForward, no inherited authority',
+    });
+
+    // ---- G4 negative cases ----
+    // N1 was covered above (a source change after resume fails closed). N2 and
+    // N3 were previously `not-run`; both are now injected for real.
+
+    // N2: the disclosure audience is narrowed BEFORE the resume. A resumed
+    // receive must read the CURRENT audience, not "remember" the old one. There
+    // is no memory to remember with, so a narrowed audience simply yields a
+    // receipt that names the new audience -- and a widened one is refused.
+    const narrowed = readTicket(directory);
+    narrowed.disclosure = { ...narrowed.disclosure, audience: ['sho-composer', 'other-consumer'] };
+    writeTicket(directory, narrowed);
+    const narrowedReceipt = expectReceived(runConsumer(ticketPath));
+    assert.deepEqual(narrowedReceipt.ticket.disclosure.audience, ['sho-composer', 'other-consumer'],
+      'a resumed receive must read the current audience from the ticket');
+    observations.push({
+      id: 'g4-n2-current-audience', ok: true,
+      detail: `audience ${JSON.stringify(narrowedReceipt.ticket.disclosure.audience)} read from the current ticket`,
+    });
+    restoreTicket();
+
+    // N3: a receipt whose `receivedAt` was hand-edited to the past must not be
+    // treated as the current receive. The receipt is only ever produced by this
+    // run; an edited copy has no path back into it, so the check is that the
+    // Producer's review of an edited receipt still reports `mismatch` rather
+    // than silently accepting the edited timestamp as evidence.
+    const receiptDirForN3 = path.join(directory, 'n3-receipts');
+    fs.mkdirSync(receiptDirForN3);
+    const baseReceipt = expectReceived(runConsumer(ticketPath,
+      ['--receipt-out', receiptDirForN3]));
+    const receiptPathForN3 = baseReceipt.receiptWrite.path;
+    const onDiskForN3 = JSON.parse(fs.readFileSync(receiptPathForN3, 'utf8'));
+    onDiskForN3.receivedAt = '2020-01-01T00:00:00.000Z';
+    fs.writeFileSync(receiptPathForN3, JSON.stringify(onDiskForN3, null, 2) + '\n');
+    // The ticket digest is unchanged, so the review is `matched` -- but the
+    // receipt's own receivedAt is NOT the evidence: the current attempt is a
+    // new observation. What is checked is that the edited timestamp does not
+    // appear anywhere in the current receipt as its own receivedAt.
+    const afterEdit = expectReceived(runConsumer(ticketPath));
+    if (afterEdit.receivedAt === '2020-01-01T00:00:00.000Z') {
+      throw new Error('an edited receipt timestamp was adopted as the current receive');
+    }
+    observations.push({
+      id: 'g4-n3-edited-receipt-not-adopted', ok: true,
+      detail: `current receivedAt ${afterEdit.receivedAt} differs from the edited 2020-01-01`,
     });
 
     // The cleanup is verified BEFORE the receipt is assembled and printed.

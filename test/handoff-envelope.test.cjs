@@ -906,3 +906,36 @@ test('G2-fix: the object read is the one the descriptor describes, not a re-reso
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+test('unknown top-level ticket fields are carried, not silently dropped', () => {
+  const directory = scratch();
+  try {
+    const future = ticket();
+    // A field a v1 consumer does not know. It must reach the receipt verbatim,
+    // and the receipt must say it was not interpreted.
+    future.chain = {
+      hop: 2,
+      priorHandoffId: 'ho-20261111-prior-0001',
+      inheritedEvidence: [{ claim: 'prior observation', fromHandoffId: 'ho-20261111-prior-0001' }],
+    };
+    const receipt = receiveHandoff(writePair(directory, future));
+    assert.equal(receipt.status, 'received');
+    assert.deepEqual(receipt.ticket.unknownFields.chain, future.chain,
+      'an unknown field must be carried verbatim, not dropped');
+    // The consumer still received, so the unknown field did not widen anything.
+    assert.equal(receipt.claims.meaningAccepted, false);
+    assert.equal(receipt.claims.authorityCarried, false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a ticket with no unknown fields reports an empty unknownFields', () => {
+  const directory = scratch();
+  try {
+    const receipt = receiveHandoff(writePair(directory));
+    assert.equal(receipt.status, 'received');
+    assert.deepEqual(receipt.ticket.unknownFields, {});
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
