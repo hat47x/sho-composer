@@ -454,6 +454,35 @@ function main(rawSui, rawTei) {
     }
     observations.push({ id: 'tei-readonly-observation-cited', ok: teiObservation.state !== 'not-run', ...teiObservation });
 
+    // ---- 12. G4: session resume -- a separate process, a later time ----
+    // The same ticket and payload are received again by a NEW process with a
+    // NEW session label. Nothing is inherited: only receivedAt changes.
+    const resumed = expectReceived(runConsumer(ticketPath,
+      ['--harness', 'deepseek-harness', '--session', 'session-resumed']));
+    if (resumed.consumer.sessionLabel !== 'session-resumed') {
+      throw new Error('the resumed session label was not recorded');
+    }
+    if (resumed.claims.sessionInheritedAuthority !== false) {
+      throw new Error('the resumed session inherited authority');
+    }
+    if (resumed.ticket.transport.sessionLabel === 'session-resumed') {
+      throw new Error('the ticket transport label was rewritten by the consumer');
+    }
+    for (const field of ['payload', 'checks', 'carriedForward']) {
+      if (JSON.stringify(resumed[field]) !== JSON.stringify(first[field])) {
+        throw new Error(`session resume changed ${field} observation`);
+      }
+    }
+    if (resumed.claims.independentReread !== true) throw new Error('a resumed receive must re-read the payload');
+    // After resume, a producer-source change must still fail closed.
+    fs.writeFileSync(payloadPath, Buffer.from(payloadBytes.toString('utf8') + '\n> 再開後に追加\n', 'utf8'));
+    expectRejected(runConsumer(ticketPath), 'handoff-payload-size-mismatch');
+    fs.writeFileSync(payloadPath, payloadBytes);
+    observations.push({
+      id: 'session-resumed', ok: true,
+      detail: 'separate process, separate label, identical payload/checks/carriedForward, no inherited authority',
+    });
+
     const receipt = {
       scope: teiObservation.state === 'observed-pass'
         ? 'synthetic-three-product-one-handoff'
@@ -483,6 +512,7 @@ function main(rawSui, rawTei) {
         conversationHistoryNotTransferred: true,
         authorityNotSmuggleable: true,
         receiptReturnedAndIndependentlyReviewed: true,
+        sessionResumeRechecks: true,
         teiReadonlyObservationCited: teiObservation.state === 'observed-pass',
         originalSourcesRead: false,
         sourceRevisionCurrent: false,
