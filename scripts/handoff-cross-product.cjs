@@ -34,7 +34,7 @@ const EXPECTED_PRODUCER_BLOBS = {
   '03_Implement/frontend/src/export/handoff_context_envelope.test.ts':
     '13e20e8d09f14181807b30c1d192adfdb031b24c',
   '03_Implement/frontend/src/export/handoff_context_emit.test.ts':
-    'a398f293bfda89ecfe40b80b5292683e30dcef2f',
+    '9b976a453eef8f4f072eee9fc7eaa8d347cf2cd1',
 };
 
 const shoRoot = path.resolve(__dirname, '..');
