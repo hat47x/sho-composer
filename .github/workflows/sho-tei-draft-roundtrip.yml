@@ -75,7 +75,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go and Node
-        uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88b36ea8c6786f112 # v5.4.0
+        uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
         with:
           go-version: '1.27.x'
           cache: true
