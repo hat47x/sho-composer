@@ -94,3 +94,20 @@ Receipt は [handoff-harness-switch-trial-receipt-2026-11-11.json](handoff-harne
 - Harness A のSession履歴に残る情報がHarness B に引き継がれないことの**全Sink観測**。本試験は「票をファイルから独立に再読取した」ことだけを示す。
 
 Harness B のモデル/Provider traffic は当該Harnessの課金・送信経路であり、本試験はそれを観測していない。**通信内容の非漏えいを最終回答の一致から推論しない。**
+
+## 2026-11-12 machine-readable G5 ReceiptのClaim Ceiling改修（test-only、旧Receiptは履歴保存）
+
+旧[2026-11-11実測Receipt](handoff-harness-switch-trial-receipt-2026-11-11.json)の`scope=synthetic-two-harness-one-handoff`／`claim=harness-switch-does-not-amplify`／`noAuthorityAmplification:true`／`noUnapprovedSourceAutoSend:true`／`widenedScopeRejected:true`は、**実Host/OS/二Agentが同じ資格で検証されたことの証拠ではない**。上の監査で確定した範囲を表すよう、**今後のRunner出力**を次のとおり狭くした。旧Receiptを改竄して新試験のPASSに書き換えず、コード変更後の実行結果を歴史実測へ遡及適用しない。
+
+| 新Runnerの機械読取欄 | 新しい値と意味 |
+| --- | --- |
+| `scope`／`claim` | `synthetic-local-a-external-b-consumer-receipt`／`consumer-receipt-consistency-only`。Aローカル直接Consumer、B外部ARGVから受領JSONを得て比較したこと |
+| `executionPaths.a/b` | `local-node-direct-consumer`／`external-argv-program`。実DSH Agent AがRunnerを起動したかは`not-run` |
+| `claims.localAAndExternalBConsumerReceiptsObserved`／`identicalBeyondTransport` | 実Producer/Consumer・Receiptに限定した比較の真偽。対象Sourceの全量/Current Grant/意味を保証しない |
+| `claims.realProductConsumerInBothHarnesses` | `not-proven`。A側のAgent実Sessionを観測していない |
+| `claims.receiptDeclaresAuthorityAndWriterFalse` | `true`。各Consumer Receiptにある宣言値がfalseであることのみ |
+| `claims.noAuthorityAmplification`／`noUnapprovedSourceAutoSend` | `not-proven`。Host Grant、実OS書込、Provider送出/全Sinkは未観測 |
+| `claims.widenedScopeRejected`／`externalBWidenedScopeRejected` | `local-a-only`／`not-run`。旧`widened-scope-rejected`観測IDは履歴互換で保持するが、**B側への注入はない** |
+| `claims.otherHarnessSkillLoad`／`otherHarnessMcpPath` | `not-run`。Skill本文やTool名の存在を実Loader/Grantへ昇格しない |
+
+独立回帰[ `test/handoff-harness-switch-claims.test.cjs`](../test/handoff-harness-switch-claims.test.cjs)を`npm test`へ追加した。テストは**出力のClaim CeilingとCLI入力拒否**を検査するのであり、外部Harnessの実ログ/現在Host Grant/OS egress/Tool Replyを実測するものではない。旧7観測は原型のまま歴史資料として残し、この変更で「二Agent同条件のG5 PASS」へは昇格しない。次の実試行は[TAI #168](https://github.com/hat47x/tai-pleroma/issues/168)の既定G0〜G2を優先した後に、実DSH A Agent Session、外部B悪性票入出力、OS/Provider送出を**独立で**収集する。Handoff v1・Product Reader/Writer・Session/権限Engineの契約は変更しない。
