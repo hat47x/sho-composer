@@ -29,5 +29,7 @@ jobs:
         run: node -e "if (require('markdown-it/package.json').version !== '14.3.3') process.exit(2); console.log(process.versions.node, require.resolve('markdown-it'))"
       - name: Test handoff ticket consumer and runner guards
         run: node --test test/handoff-envelope.test.cjs
+      - name: Test G5 receipt claim ceiling (local, no external Harness)
+        run: node --test test/handoff-harness-switch-claims.test.cjs
       # The live two-product trial needs an explicit SUI checkout path, which CI
       # does not provide. Its absence is NOT RUN, not a pass.
