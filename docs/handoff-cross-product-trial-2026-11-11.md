@@ -88,7 +88,7 @@ Runnerの観測 `receipt-returned-and-reviewed` がこの往復を実測する�
 
 - これは**合成データ・ローカル一時ファイル・実製品の入口**による限定試験である。実 SUI ランタイム UI、実ネットワーク、実 SHO Writer、原本 Source、OKF/SEI 意味受理は含まない。
 - **G3（三製品）** は `--tei-root` を明示したときだけ走る。TEIのread-only CLI（`tei.cli.model/v0`）を実実行し、その観測をSUIが票へ引用し、SHOが実CLIで受領するまでを確認する。TEI側の変更は無い。`--tei-root` 未指定なら `tei-readonly-observation-cited` は `not-run` のまま。
-- **G5（実Harness切替）** は別Runner（`scripts/handoff-harness-switch.cjs`）。DeepSeek Harness と Claude Code の実CLIで確認する。
+- **G5（ローカルAと外部CLI Bの受領一致）** は別Runner（`scripts/handoff-harness-switch.cjs`）。AはRunnerから実SHO CLIの直接起動（`deepseek-harness`はラベル）、Bは外部ARGV指定のClaude Code経由。**双方が実Agent経由だったことと、Bでも不正拡大Scopeを実拒否したことはこのRunnerの証拠ではない**。詳細：[G5実コード／Receipt資格の追補](handoff-harness-switch-trial-2026-11-11.md)。
 - Runner の CI（`--sui-frontend` を与えない）では Producer を実行しない。通常CIのPASSを live handoff のPASSに数えない。
 - G6（SEI Exact Bindingとの照合）は TAI の `evaluations/tools/check-handoff-sei-binding.cjs`。**照合であり意味受理ではない**。成功しても `reference-linked-unverified` に留める。
 - 三製品以上の協調は **observed-pass**（`--tei-root` 明示時）。**Session 再開の実製品確認**（Goal Round跨ぎ・Host再起動）と**別 Harness への移行実試験**は **NOT RUN**。次の段階として [TAI の設計文書](../../../tai-pleroma/docs/yi-constellation/cross-product-handoff-context-v1-2026-11-11.md) に段階を分けて記す。
