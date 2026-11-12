@@ -379,6 +379,85 @@ test('a second session re-receives and re-checks instead of inheriting', () => {
   }
 });
 
+test('QH-07: identical payload cannot independently bind a TEI target to its Source', () => {
+  const directory = scratch();
+  try {
+    const sha = (value) => 'sha256:' +
+      crypto.createHash('sha256').update(value).digest('hex');
+    const qualifiedTarget = {
+      product: 'tei-platform', kind: 'data', id: 'sales.order',
+    };
+    const ref = (source) => ({
+      kind: 'tei-model-subject',
+      locator: 'tei://public-fixture/' + source + '/data/sales.order',
+      digest: sha('source-observation:' + source),
+      note: 'Synthetic reference only; SHO does not dereference this Source.',
+    });
+    const declared = (source, target = qualifiedTarget) => ticket({
+      target,
+      revision: {
+        kind: 'tei.model.sourceRevision',
+        value: 'synthetic-model-' + source,
+        digest: sha('synthetic-model-' + source),
+        observedAt: '2026-11-12T00:00:00.000Z',
+      },
+      references: [ticket().references[0], ref(source)],
+    });
+
+    // Reuse the identical Markdown bytes. Both ticket variants are
+    // structurally valid, although the declared Source/Revision has changed.
+    const ticketPath = writePair(directory, declared('source-a'));
+    const first = receiveHandoff(ticketPath);
+    writePair(directory, declared('source-b'));
+    const second = receiveHandoff(ticketPath);
+
+    assert.equal(first.status, 'received');
+    assert.equal(second.status, 'received');
+    assert.deepEqual(first.ticket.target, qualifiedTarget);
+    assert.deepEqual(second.ticket.target, qualifiedTarget);
+    assert.notEqual(first.ticket.sha256, second.ticket.sha256);
+    assert.notEqual(first.ticket.revision.digest, second.ticket.revision.digest);
+    assert.notEqual(first.carriedForward.references[1].locator,
+      second.carriedForward.references[1].locator);
+    assert.deepEqual(first.payload, second.payload);
+    assert.equal(first.payload.sha256, 'sha256:' + PAYLOAD_SHA256);
+    assert.deepEqual(first.claims, second.claims);
+    assert.equal(second.claims.independentReread, true);
+    assert.equal(second.claims.payloadMatchesTicket, true);
+    assert.equal(second.claims.originalSourcesRead, false);
+    assert.equal(second.claims.sourceRevisionCurrent, false);
+    assert.equal(second.claims.meaningAccepted, false);
+    assert.equal(second.claims.authorityCarried, false);
+
+    // Even swapping the target ID leaves the same payload eligible for
+    // transport receipt. This is NOT proof that Source B contains that ID.
+    writePair(directory, declared('source-b', {
+      ...qualifiedTarget, id: 'sales.order.other',
+    }));
+    const third = receiveHandoff(ticketPath);
+    assert.equal(third.status, 'received');
+    assert.notDeepEqual(third.ticket.target, second.ticket.target);
+    assert.deepEqual(third.payload, second.payload);
+    assert.deepEqual(third.claims, second.claims);
+    assert.equal(third.claims.originalSourcesRead, false);
+
+    // The shipped CLI is bound to the same ceiling, not an internal test
+    // stub. No TEI model or external provider is queried by this exercise.
+    const cli = path.resolve(__dirname, '../bin/sho-inspect.cjs');
+    const output = spawnSync(process.execPath,
+      [cli, 'handoff', ticketPath],
+      { encoding: 'utf8', timeout: 20_000 });
+    assert.equal(output.status, 0, output.stderr || output.stdout);
+    const receipt = JSON.parse(output.stdout);
+    assert.equal(receipt.ticket.target.id, 'sales.order.other');
+    assert.equal(receipt.payload.sha256, 'sha256:' + PAYLOAD_SHA256);
+    assert.equal(receipt.claims.originalSourcesRead, false);
+    assert.equal(receipt.claims.sourceRevisionCurrent, false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('G4 N2: expanded audience is re-read, not verified as a Host recipient grant', () => {
   const directory = scratch();
   try {
