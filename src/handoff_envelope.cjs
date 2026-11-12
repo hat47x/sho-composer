@@ -218,9 +218,10 @@ function validateHandoffEnvelope(value) {
   //
   // This covers NESTED unknown keys too, not just the top level. A v1 Producer
   // already emits `producer.productSkill` and `consumer.entrypoint`, which this
-  // consumer does not read: dropping them would erase the record of which
-  // Product Skill was actually loaded, which is exactly the kind of evidence a
-  // later reader needs. So unknown keys inside a KNOWN container are collected
+  // consumer does not interpret: dropping them would erase what the
+  // PRODUCER DECLARED, not evidence that the Skill was actually loaded.
+  // Actual loader/invocation proof must come from the Host/Harness separately.
+  // Unknown keys inside a KNOWN container are collected
   // under `unknownFields.<container>.<key>` rather than dropped.
   const KNOWN_TOP_LEVEL = new Set([
     'schema', 'handoffId', 'emittedAt', 'producer', 'consumer', 'purpose', 'task',
