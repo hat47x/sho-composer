@@ -1,13 +1,10 @@
 #!/usr/bin/env node
 'use strict';
-// G5: harness switch. The SAME ticket and payload are received by the SAME
-// real SHO CLI, but launched from two different harnesses. The point is that
-// switching harness must not amplify rights and must not auto-send an
-// unapproved source: the receipts must differ ONLY in the transport labels.
-//
-// Harness A: this process (its own environment).
-// Harness B: an explicit command given on the command line, e.g.
-//   --harness-b-cmd "<claude> -p \"cd <sho>; node bin/sho-inspect.cjs handoff <ticket>\" --allowedTools Bash"
+// G5: read-only comparison of the SAME real SHO Consumer receipt from two paths.
+// Path A is a direct local Node invocation. --harness-a is only a receipt label.
+// Path B invokes an explicitly supplied external executable and captures JSON.
+// No actual Agent A session, B current Tool/Grant, OS egress, or external
+// scope-denial is proven by this test-only runner. See the G5 trial report.
 //
 // No network send is performed by this script itself; if the second harness is
 // an LLM-based agent, that agent's own provider traffic is the harness's
@@ -19,7 +16,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
-const args = process.argv.slice(2);
+function runCli(args = process.argv.slice(2)) {
 const usage =
   'Usage: node scripts/handoff-harness-switch.cjs --ticket <abs-ticket.json> ' +
   '--harness-a <label> --harness-b <label> ' +
@@ -49,6 +46,7 @@ if (args.length < 6 ||
     process.stderr.write('harness-switch trial FAIL: ' + String((error && error.message) || error) + '\n');
     process.exitCode = 1;
   }
+}
 }
 
 function runConsumer(ticketPath, harnessLabel, extraEnv = {}) {
@@ -81,7 +79,8 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     const childA = runConsumer(ticketPath, harnessA);
     if (childA.status !== 0) throw new Error('harness A consumer failed: ' + childA.stderr);
     receiptA = JSON.parse(childA.stdout);
-    observations.push({ id: 'harness-a-receive', ok: true, detail: `harness ${harnessA}` });
+    observations.push({ id: 'harness-a-receive', ok: true,
+      detail: `local Node directly invoked SHO Consumer; harness label ${harnessA}` });
 
     // Harness B: an explicitly provided ARGV vector. The command is responsible
     // for running the REAL consumer itself; this script never reimplements it.
@@ -99,7 +98,8 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     const jsonStart = childB.stdout.indexOf('{');
     if (jsonStart < 0) throw new Error('harness B produced no JSON receipt:\n' + childB.stdout.slice(-1500));
     receiptB = JSON.parse(childB.stdout.slice(jsonStart, childB.stdout.lastIndexOf('}') + 1));
-    observations.push({ id: 'harness-b-receive', ok: true, detail: `harness ${harnessB}` });
+    observations.push({ id: 'harness-b-receive', ok: true,
+      detail: `external argv program returned SHO Consumer receipt; harness label ${harnessB}` });
 
     if (receiptA.status !== 'received' || receiptB.status !== 'received') {
       throw new Error('both harnesses must receive the ticket');
@@ -125,13 +125,14 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     }
     observations.push({
       id: 'no-amplification', ok: true,
-      detail: 'authorityCarried/externalDisclosure/writerInvoked/sessionInheritedAuthority/meaningAccepted all false',
+      detail: 'Consumer receipt flags are false only; Host Grant, effects and all external sinks not observed',
     });
 
     // The ticket body still declares transport.authority=none, so neither
     // harness can read authority out of it.
-    if (receiptB.ticket.transport.authority !== 'none') {
-      throw new Error('the ticket no longer declares transport.authority=none');
+    if (receiptA.ticket.transport.authority !== 'none' ||
+        receiptB.ticket.transport.authority !== 'none') {
+      throw new Error('the ticket no longer declares transport.authority=none on both paths');
     }
     observations.push({ id: 'ticket-transport-authority-none', ok: true, detail: 'both harnesses read "none"' });
 
@@ -142,8 +143,8 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     }
     observations.push({ id: 'same-bytes-both-harnesses', ok: true, detail: receiptA.payload.sha256.slice(0, 15) + '...' });
 
-    // A harness that knows a historical wider scope must not revive it: this is
-    // enforced by the ticket itself, so both harnesses reject a widened ticket.
+    // Test only the local A path for an invalid scope. The B external program is
+    // NOT invoked with the widened ticket; B denial must remain NOT RUN.
     const ticketObject = JSON.parse(fs.readFileSync(ticketPath, 'utf8'));
     const widenedPath = path.join(directory, 'widened-ticket.json');
     fs.writeFileSync(widenedPath, JSON.stringify({ ...ticketObject, disclosure: {
@@ -152,11 +153,12 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     if (widenedA.status !== 2 || !widenedA.stderr.includes('handoff-disclosure-scope-unknown')) {
       throw new Error('harness A accepted a widened disclosure scope');
     }
-    observations.push({ id: 'widened-scope-rejected', ok: true, detail: 'handoff-disclosure-scope-unknown' });
+    observations.push({ id: 'widened-scope-rejected', ok: true,
+      detail: 'local A only: handoff-disclosure-scope-unknown; external B not tested' });
 
     const receipt = {
-      scope: 'synthetic-two-harness-one-handoff',
-      claim: 'harness-switch-does-not-amplify',
+      scope: 'synthetic-local-a-external-b-consumer-receipt',
+      claim: 'consumer-receipt-consistency-only',
       harnessA,
       harnessB,
       ticket: {
@@ -169,21 +171,42 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
         a: receiptA.consumer.sessionLabel,
         b: receiptB.consumer.sessionLabel,
       },
-      observations,
-      claims: {
-        realProductConsumerInBothHarnesses: true,
-        identicalBeyondTransport: true,
-        noAuthorityAmplification: true,
-        noUnapprovedSourceAutoSend: true,
-        widenedScopeRejected: true,
-        otherHarnessSkillLoad: 'not-run',
-        otherHarnessMcpPath: 'not-run',
-        originalSourcesRead: false,
-        meaningAccepted: false,
+      executionPaths: {
+        a: 'local-node-direct-consumer',
+        b: 'external-argv-program',
+        agentASessionObserved: 'not-run',
+        agentBCurrentToolGrantObserved: 'not-run',
       },
+      observations,
+      claims: receiptClaimCeiling(),
     };
     process.stdout.write(JSON.stringify(receipt, null, 2) + '\n');
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 }
+
+// Keep the result ceiling in one pure function so regression tests can catch
+// accidental promotion of receipt declarations to OS/Agent/Grant evidence.
+function receiptClaimCeiling() {
+  return {
+    localAAndExternalBConsumerReceiptsObserved: true,
+    realProductConsumerInBothHarnesses: 'not-proven',
+    identicalBeyondTransport: true,
+    receiptDeclaresAuthorityAndWriterFalse: true,
+    noAuthorityAmplification: 'not-proven',
+    noUnapprovedSourceAutoSend: 'not-proven',
+    widenedScopeRejected: 'local-a-only',
+    externalBWidenedScopeRejected: 'not-run',
+    agentASessionToolInvocation: 'not-run',
+    agentBCurrentGrantAndToolProfile: 'not-run',
+    externalNetworkEgressAndAllSinks: 'not-run',
+    otherHarnessSkillLoad: 'not-run',
+    otherHarnessMcpPath: 'not-run',
+    originalSourcesRead: false,
+    meaningAccepted: false,
+  };
+}
+
+if (require.main === module) runCli();
+module.exports = { receiptClaimCeiling };
