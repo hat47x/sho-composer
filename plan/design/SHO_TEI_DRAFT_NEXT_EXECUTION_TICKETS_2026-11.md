@@ -53,7 +53,9 @@
 - **Done means**：Ownerが1案を選び文書化される。**採用前に統合実装しない**（現状は(a)で十分動く）。
 - **非目標**：TEI/MMI/OKF Resolver本体（[#4](https://github.com/hat47x/sho-composer/issues/4)のD-01/D-02がOwner）。
 
-### T-03 `resume` の所見の機械可読化
+### T-03 `resume` の所見の機械可読化（基線実装済み・回帰維持）
+
+現行`resume`のStatusは5値（`intact`、`authorEditedGeneratedBlock`、`unterminated-occurrence`、`unterminated-end-without-begin`、`mismatched-end-marker`）。旧4値enum提案は履歴であり、現行の製品出力を4値へ再実装しない。
 
 - **目的**：`resume` が返す`occurrences[].status`・`missingOccurrences`・`authorEditedGeneratedBlocks`を、**CIとTEI側reconcileが読める安定した形**にする（文字列の説明ではなくenum）。
 - **触るファイル**：`src/document-draft.cjs`（status集合をexported constに）、`test/document-draft.test.cjs`。
@@ -66,7 +68,9 @@
 
 ## 3. Track U：相互実証とCI（Owner：[SHO #19](https://github.com/hat47x/sho-composer/issues/19)）
 
-### U-01 ローカル相互ランナーの常設化
+### U-01 ローカル相互ランナーの常設化（実装済み・回帰維持）
+
+`scripts/tei-sho-draft-roundtrip-p0.cjs`と`.github/workflows/sho-tei-draft-roundtrip.yml`はmainに存在する。旧チケットの「新規作成」は完了した履歴として扱い、現在のPin/実結果に対して再試験する。
 
 - **目的**：`scripts/sui-sho-roundtrip-p0.cjs` のパターンを真似て、**TEI CLI（pinしたSHAでbuild）→ 本repoの`bin/sho-doc.cjs` → TEI CLI reconcile** を一括実行するローカルRunnerを置く。ローカル実証を再現可能にする。
 - **触るファイル**：`scripts/tei-sho-draft-roundtrip-p0.cjs`（新規）、`test/tei-sho-roundtrip.test.cjs`（opt-in・**通常CIはskip**）。
@@ -75,7 +79,9 @@
 - **Done means**：U-01a〜dがPASS。**このRunnerのPASSを製品受入にしない**。
 - **非目標**：ネットワーク越しの連携・外部配布・Owner受理。
 
-### U-02 CI上の相互実証（TEI側ジョブと対）
+### U-02 CI上の相互実証（TEI側ジョブと対／既存試験維持）
+
+`test/sho-doc-cli-contract.test.cjs`はmainに存在する。現行ReceiptとStatusを退行させない。
 
 - **目的**：TEI側のC-1（相互CI）がSHOをpin SHAでcheckoutしてround tripを回る。**このrepo側でやることは、pinされたSHAで動くことを確認するテストと、破壊的変更を検出する契約試験**。
 - **触るファイル**：`.github/workflows/`（契約試験のみ。相互ジョブはTEI側が持つ）、`test/document-draft.test.cjs`。
@@ -88,7 +94,9 @@
 
 ## 4. Track V：TEI Studio組込みの準備（Owner：[SHO #19](https://github.com/hat47x/sho-composer/issues/19)／TEI [#1824](https://github.com/hat47x/tei-platform/issues/1824)）
 
-### V-01 部品境界の明確化（子プロセス決着までの暫定）
+### V-01 部品境界の明確化（子プロセス限定測定済み／実GUIは別）
+
+[SHO #40](https://github.com/hat47x/sho-composer/pull/40)でWindows Node24の限定測定済み。ここでの未測定は全OS・実Wails GUI・資格／失敗境界についてである。
 
 - **目的**：TEI Studioが`bin/sho-doc.cjs`を子プロセスとして起動できるよう、**起動契約**（stdin/stdoutのJSON・exit code・失敗分類）を文書化する。Wails資産への静的組込みは測定後に決める（TEI側C-2）。
 - **触るファイル**：`docs/`（部品境界の説明）、`bin/sho-doc.cjs`（必要ならヘルプの明確化）。
