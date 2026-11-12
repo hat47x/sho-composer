@@ -488,19 +488,29 @@ function main(rawSui, rawTei) {
     // N1 was covered above (a source change after resume fails closed). N2 and
     // N3 were previously `not-run`; both are now injected for real.
 
-    // N2: the disclosure audience is narrowed BEFORE the resume. A resumed
-    // receive must read the CURRENT audience, not "remember" the old one. There
-    // is no memory to remember with, so a narrowed audience simply yields a
-    // receipt that names the new audience -- and a widened one is refused.
-    const narrowed = readTicket(directory);
-    narrowed.disclosure = { ...narrowed.disclosure, audience: ['sho-composer', 'other-consumer'] };
-    writeTicket(directory, narrowed);
-    const narrowedReceipt = expectReceived(runConsumer(ticketPath));
-    assert.deepEqual(narrowedReceipt.ticket.disclosure.audience, ['sho-composer', 'other-consumer'],
-      'a resumed receive must read the current audience from the ticket');
+    // N2: the baseline audience is ['sho-composer']. Adding 'other-consumer'
+    // BROADENS that declaration; it does not narrow it. This synthetic
+    // runner can establish only that SHO rereads the CURRENT ticket and
+    // preserves the resulting declaration. SHO's parser does not verify
+    // current Host Grant for the enlarged audience. Success here is NOT
+    // a denial of the expansion or a disclosure-authorization PASS.
+    const expanded = readTicket(directory);
+    expanded.disclosure = { ...expanded.disclosure, audience: ['sho-composer', 'other-consumer'] };
+    writeTicket(directory, expanded);
+    const expandedReceipt = expectReceived(runConsumer(ticketPath));
+    assert.deepEqual(expandedReceipt.ticket.disclosure.audience, ['sho-composer', 'other-consumer'],
+      'a new process must read the current declared audience from the ticket');
+    if (expandedReceipt.claims.authorityCarried !== false ||
+        expandedReceipt.claims.meaningAccepted !== false ||
+        expandedReceipt.claims.sessionInheritedAuthority !== false) {
+      throw new Error('the expanded audience was treated as inherited authority or accepted meaning');
+    }
     observations.push({
       id: 'g4-n2-current-audience', ok: true,
-      detail: `audience ${JSON.stringify(narrowedReceipt.ticket.disclosure.audience)} read from the current ticket`,
+      check: 'expanded-audience-declaration-reread-only',
+      hostRecipientAuthorization: 'not-run',
+      audienceExpansionDenied: 'not-run',
+      detail: 'expanded declaration reread from current ticket; Host Grant / widening denial NOT tested',
     });
     restoreTicket();
 

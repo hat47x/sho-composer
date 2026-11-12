@@ -379,6 +379,40 @@ test('a second session re-receives and re-checks instead of inheriting', () => {
   }
 });
 
+test('G4 N2: expanded audience is re-read, not verified as a Host recipient grant', () => {
+  const directory = scratch();
+  try {
+    const file = writePair(directory);
+    const before = receiveHandoff(file, { harness: 'test-local', sessionLabel: 'g4-before' });
+    assert.deepEqual(before.ticket.disclosure.audience, ['sho-composer']);
+
+    // The Producer's prior allowed audience was just SHO. Adding another
+    // recipient BROADENS the declaration; this Consumer has no Host PDP.
+    const expandedTicket = ticket();
+    expandedTicket.disclosure = {
+      ...expandedTicket.disclosure,
+      audience: ['sho-composer', 'other-consumer'],
+    };
+    fs.writeFileSync(file, JSON.stringify(expandedTicket, null, 2) + '\n');
+    const reread = receiveHandoff(file, {
+      harness: 'test-local', sessionLabel: 'g4-after',
+    });
+    assert.equal(reread.status, 'received');
+    assert.deepEqual(reread.ticket.disclosure.audience, ['sho-composer', 'other-consumer']);
+    assert.notDeepEqual(reread.ticket.disclosure.audience, before.ticket.disclosure.audience);
+    assert.equal(reread.claims.authorityCarried, false);
+    assert.equal(reread.claims.sessionInheritedAuthority, false);
+    assert.equal(reread.claims.meaningAccepted, false);
+    assert.equal(reread.claims.externalDisclosure, false);
+    assert.equal(reread.claims.writerInvoked, false);
+    // An accepted ticket is only a byte/shape read. It does NOT attest that
+    // the added recipient was Host-authorized or that a widening was denied.
+    assert.equal(reread.ticket.transport.authority, 'none');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('missing, unreadable and symlinked tickets are fail-closed', () => {
   const directory = scratch();
   try {
