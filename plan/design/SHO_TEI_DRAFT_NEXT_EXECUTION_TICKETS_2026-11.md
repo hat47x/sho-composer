@@ -127,7 +127,7 @@
 
 ## 6. 次の3つの製品間実証（2026-11-12更新）
 
-1. **QH-08 / 元TEI Source・Targetの実再束縛（最優先）**：固定した公開合成Workspace/Revisionで、TEIの既存Product `CatalogWorkspace`・`LocateWorkspace`・`ReadWorkspaceSubject`または対応する実CLIを使い、SHOで受領したHandoff票の `target(kind,id)` と元SourceのIdentity/Revision/Scopeを**独立したTEI実Read**に照合する。SHO #48の同一Markdown×別Source/別Target A/B/Cを再利用する。現票の `originalSourcesRead=false` をSHO自身が勝手にtrueへ書換えない。
+1. **QH-08 / 元TEI Source・Targetの実再束縛（最優先）**：公開合成WorkspaceとTEI Product `ReadWorkspaceSubject`／`LocateWorkspace`の実Readを用い、同じAttemptでHandoff宣言と実Source IndexのKind/ID/Root/Source Revision/Scopeを**独立に**照合する。現行[SHO #48](https://github.com/hat47x/sho-composer/pull/48)のQH-07票は`target.kind=data`・`tei://public-fixture/source-a...`という**合成宣言**で、実TEI Readerの`sourceindex.Subject.Kind=semantic-data`・実Workspace fileを束縛したものではない。`data`→`semantic-data`の対応がTEI Ownerの実契約で資格化されるまでは**変換せずunresolved**。#48 A/B/Cのpayload同SHA負例を再利用する一方、QH-08の正例には実Workspaceの`semantic-data:sales.order`を明示し、想定Source/Revisionと実Reader返却、Required参照が一致する範囲だけ合格とする。SHO本体の`originalSourcesRead=false`を任意にtrueへ上書きしない。
 2. **QH-09 / 問い相対のRequired対Actual閉包**：同一Subjectでも要求が「一要素の存在」「全Relation/CRUD」「不存在」「権限付き更新」で異なる。問いごとのRequired Source/Relation/Rule/Provider・実ReadSet・実Consumer受領・現在Scope/Grantを別列で対照する。partial・0件・未解決・同名別Root・Source-only改版・A→B→Aを同一PASSへ潰さない。単純なMarkdown作業はTEIなしで継続できる。
 3. **QH-10 / 実外部Consumerの再生と開示資格**：SHO #47の「B側JSONを再利用してもA/B Receipt一致が成立する」反例を使い、当該AttemptでBの実Tool/Consumerが動いたことをHost側の実観測（実Process/Tool call/同一Payload再Read）と照合する。単なるBが返したJSON、Producerの`productSkill`宣言、Audience文字列、Pinの選択意図を資格証明にしない。実外部HarnessはTAI Ownerの独立Gateで検収する。
 
@@ -138,6 +138,7 @@
 | 反例／観測 | 明示する合否と停止線 | 既存Owner |
 | --- | --- | --- |
 | 同一Markdown・同一Target ID・異なるTEI Source/Root | SHO payload受領は成功可。しかし元Sourceが未読込ならSource資格はunknown。別Root・同Revision digestだけで同一視しない | SHO #6/#19、TEI #2620/#3262、実ReadはTEI Owner |
+| Handoffの`target.kind=data`と実TEI Productの`semantic-data`を字面だけで等価とみなす | 実Qualified Kind Mappingが無い間はunresolved/unsupported。`tei://public-fixture`という合成locatorを元Source実Readの証拠にしない | SHO #48／TEI #2620/#3262（Source Owner） |
 | 同じRawなのにTarget IDを別Subjectへ変更 | Raw SHA一致でも意味対象の再Bindingは不可。同一Source offsetの別Subject・多重Relationも同様 | [TEI #4504 Draft](https://github.com/hat47x/tei-platform/pull/4504)／[TEI #4515](https://github.com/hat47x/tei-platform/issues/4515) |
 | 三要素図のAuthorityだけ改版、またはJSON整形のみ | [TEI #4514 Draft](https://github.com/hat47x/tei-platform/pull/4514) のSource-only staleを受け、SHO著者文を自動上書きせず表示/Review適格を再確認 | TEI #4475／SHO #6／#19 |
 | Bから同じReceipt JSONが再生される | Receipt byte一致はPASS可。ただしB実Consumer実行/Source再Read/Replay排除は未成立 | [SHO #47 merged](https://github.com/hat47x/sho-composer/pull/47)、TAI #168/#271 |
