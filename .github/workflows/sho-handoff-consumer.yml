@@ -31,5 +31,7 @@ jobs:
         run: node --test test/handoff-envelope.test.cjs
       - name: Test G5 receipt claim ceiling (local, no external Harness)
         run: node --test test/handoff-harness-switch-claims.test.cjs
+      - name: Test SUI-SHO synthetic cross-product claim ceiling
+        run: node --test test/handoff-cross-product-claims.test.cjs
       # The live two-product trial needs an explicit SUI checkout path, which CI
       # does not provide. Its absence is NOT RUN, not a pass.
