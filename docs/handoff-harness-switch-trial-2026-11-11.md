@@ -55,14 +55,14 @@ Receipt は [handoff-harness-switch-trial-receipt-2026-11-11.json](handoff-harne
 - 票 `sha256:d0c3c5880d096b…`／payload `sha256:7fd6fde2fbc4d9be…`（354 bytes）
 - **7観測は上記ローカルA＋外部ARGV Bの範囲で**すべてok。A/B両方がAgent CLIを経由した試験、Bの不正Scope拒否、実OS/egressの完全性を合格に含めない
 
-### 同一Harnessの別Session間（対照）
+### Harness/Sessionラベル差による対照（実Session分離は未資格）
 
-異なるHarnessが使えない環境（Claude Code のセッション上限で `unrecognized_model` になる等）では、**同一Harnessの別Session**を対照として走らせることができる。これは「異なるHarness間」の証拠ではないが、Runnerの機構が動くことの対照になる。
+異なるHarnessが使えない環境（Claude Code のセッション上限で `unrecognized_model` になる等）では、**異なるHarness/Session風ラベルで同じConsumer経路を比較**する対照を走らせられる。ただし実Receiptの`sessionLabels.a/b`は双方とも`g5-switch`であり、実DSH Session IDの分離・再開は証明しない。これは「異なるHarness間」の証拠ではなく、Runnerの受領比較の対照に限る。
 
 - Harness A: `deepseek-harness-session-1`／Harness B: `deepseek-harness-session-2`
 - 同じく7観測すべて ok
 
-**対照の読み方**：対照が通っても「異なるHarness間で増幅しない」ことの証拠にはならない。逆に対照が通らなければ機構側のbugである。
+**対照の読み方**：ラベル差の対照が通っても、「異なるHarness間で増幅しない」「別の実DSH Sessionへ移った」「旧Session情報を復元した」ことの証拠にはならない。対照が通らない場合だけ受領比較機構の再確認が必要。
 
 ## 2026-11-12 実コード／実Receiptに基づく追補（歴史の7観測は保持）
 
