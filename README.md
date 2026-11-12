@@ -221,6 +221,14 @@ synthetic test fixtures, never to an author's Markdown file.
   separately tracks REA Observation → TEI Source Candidate/Acceptance → SHO
   document projection. Neither external route is a current CLI capability.
 
+The SUI→SHO cross-product orchestration's **machine-readable claim ceiling** is recorded in
+[docs/handoff-cross-product-claim-ceiling-2026-11-12.md](docs/handoff-cross-product-claim-ceiling-2026-11-12.md).
+Changing a harness label on the same SHO CLI is not a second Agent Session;
+TEI Catalog citation is not independent TEI Source/Target resolution. The
+independent claim-ceiling tests run in the standard Ubuntu/Windows Handoff CI;
+the actual cross-repository Producer→Consumer trial remains opt-in and NOT RUN
+by that CI. Historical Handoff Receipt bytes and the pinned SUI input are unchanged.
+
 The old Python CLI #13 and MMI Renderer runner #14 were experimental, not
 product Reader dependencies. None of these results proves G2-W2 Editor Save,
 G3 Storage, G4 Studio Consumer, TEI meaning, Paper→Program, or delivery.
