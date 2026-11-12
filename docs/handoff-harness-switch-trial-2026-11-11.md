@@ -111,3 +111,14 @@ Harness B のモデル/Provider traffic は当該Harnessの課金・送信経路
 | `claims.otherHarnessSkillLoad`／`otherHarnessMcpPath` | `not-run`。Skill本文やTool名の存在を実Loader/Grantへ昇格しない |
 
 独立回帰[ `test/handoff-harness-switch-claims.test.cjs`](../test/handoff-harness-switch-claims.test.cjs)を`npm test`へ追加した。テストは**出力のClaim CeilingとCLI入力拒否**を検査するのであり、外部Harnessの実ログ/現在Host Grant/OS egress/Tool Replyを実測するものではない。旧7観測は原型のまま歴史資料として残す。**新しいReceiptの観測ID**は旧`harness-a-receive`／`harness-b-receive`／`no-amplification`／`same-bytes-both-harnesses`を、それぞれ`local-a-consumer-receive`／`external-b-consumer-receive`／`receipt-authority-flags-false`／`same-bytes-local-a-external-b`へ改名し、実証対象を機械的に区別する。この変更で「二Agent同条件のG5 PASS」へは昇格しない。次の実試行は[TAI #168](https://github.com/hat47x/tai-pleroma/issues/168)の既定G0〜G2を優先した後に、実DSH A Agent Session、外部B悪性票入出力、OS/Provider送出を**独立で**収集する。Handoff v1・Product Reader/Writer・Session/権限Engineの契約は変更しない。
+
+## 2026-11-12 追加：外部BのReceipt再利用と実Consumer呼出の非同一性（Runner負例）
+
+[SHO G5 Runner](../scripts/handoff-harness-switch.cjs)はA側で`node bin/sho-inspect.cjs handoff`を直接起動するが、B側では**外部ARGVが返したJSON**を検査する。JSONの`payload`・`checks`・`carriedForward`・`claims`・票本文（transport除外）が一致しても、BがそのAttemptでConsumerを起動し、実payloadを再Readした証拠にはならない。実際の負例では、**Runnerより前に生成したBラベル付きReceiptをファイルへ保存し、B側の実行ではそのファイルをstdoutへ返すだけ**にする。JSON比較は成功し得るので、ここで`externalBConsumerInvocationVerified=true`と記録するのは誤り。
+
+- 新Runnerの`scope`は`synthetic-local-consumer-external-json-receipt`、`claim`は`local-consumer-vs-external-json-consistency-only`。Bの観測IDは`external-b-receipt-json-observed`、SHA/byteLength比較IDは`receipt-declared-bytes-match`。旧11/11固定Receiptと#45版の観測IDは**歴史として保存し、今回のIDへ事後書き換えない**。
+- `executionPaths.externalBConsumerInvocationVerified`／`externalBPayloadRereadVerified`／`externalBReceiptReplayExcluded`は`not-proven`。対応する`claims`も同じ。肯定できるのは「ローカルAの実Consumer受領」と「外部argvからのReceipt形式JSON受領・比較」まで。
+- 既存`claims.localAAndExternalBConsumerReceiptsObserved=true`はBの実Consumerを暗示するため、`localAConsumerAndExternalBReceiptJsonObserved=true`へ改名。外部Agentの実Tool Invocation、セッション/Grant、署名・freshness Attestation、Host OS/Network egressは今回**NOT RUN**。
+- `test/handoff-envelope.test.cjs`では「実B Node→Consumer」の正常系と「事前ReceiptをB Nodeが再出力するだけ」の負例を両立させ、いずれもRunnerが未観測のB provenance/再Readを成功扱いしないことを検査する。加えて`test/handoff-harness-switch-claims.test.cjs`は純粋関数の資格上限を固定する。
+
+**設計上の限界**：この試験は実環境での再利用攻撃防御を証明せず、むしろ現在のRunnerが**外部B側の実Executionと再読取を検証できない**ことを具体化する。単にTimestamp/NonceをJSONに加えても、任意の外部プログラムが値を作れるなら本物のConsumer起動証明にはならない。実Harness/Toolの起動・入力・出力、実Source再Read、Host Current Grantの立証は別Ownerの実観測で行う。共有Verifier／新Handoff v2／新Registryを導入せず、[TAI #168](https://github.com/hat47x/tai-pleroma/issues/168) G0〜G2→H2/H3を先に進める。

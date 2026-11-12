@@ -14,7 +14,10 @@ test('G5: importing the test-only runner does not run its CLI', () => {
 
 test('G5: machine result says local A + external argv B, not two verified Agent sessions', () => {
   const c = receiptClaimCeiling();
-  assert.equal(c.localAAndExternalBConsumerReceiptsObserved, true);
+  assert.equal(c.localAConsumerAndExternalBReceiptJsonObserved, true);
+  assert.equal(c.externalBConsumerInvocationVerified, 'not-proven');
+  assert.equal(c.externalBPayloadRereadVerified, 'not-proven');
+  assert.equal(c.externalBReceiptReplayExcluded, 'not-proven');
   assert.equal(c.identicalBeyondTransport, true);
   assert.equal(c.receiptDeclaresAuthorityAndWriterFalse, true);
   assert.equal(c.realProductConsumerInBothHarnesses, 'not-proven');
@@ -32,7 +35,9 @@ test('G5: A-only widened-scope rejection cannot become B/egress/Host PASS', () =
   assert.equal(c.otherHarnessSkillLoad, 'not-run');
   assert.equal(c.otherHarnessMcpPath, 'not-run');
   for (const key of ['noAuthorityAmplification', 'noUnapprovedSourceAutoSend',
-    'realProductConsumerInBothHarnesses', 'externalBWidenedScopeRejected']) {
+    'realProductConsumerInBothHarnesses', 'externalBWidenedScopeRejected',
+    'externalBConsumerInvocationVerified', 'externalBPayloadRereadVerified',
+    'externalBReceiptReplayExcluded']) {
     assert.notEqual(c[key], true, key + ' must not be promoted to boolean PASS');
   }
 });

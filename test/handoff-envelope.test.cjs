@@ -1034,11 +1034,14 @@ test('G5: real runner with local A and external Node argv B emits evidence-scope
     assert.equal(result.status, 0, result.stderr || result.stdout);
     const receipt = JSON.parse(result.stdout);
 
-    assert.equal(receipt.scope, 'synthetic-local-a-external-b-consumer-receipt');
-    assert.equal(receipt.claim, 'consumer-receipt-consistency-only');
+    assert.equal(receipt.scope, 'synthetic-local-consumer-external-json-receipt');
+    assert.equal(receipt.claim, 'local-consumer-vs-external-json-consistency-only');
     assert.deepEqual(receipt.executionPaths, {
       a: 'local-node-direct-consumer',
       b: 'external-argv-program',
+      externalBConsumerInvocationVerified: 'not-proven',
+      externalBPayloadRereadVerified: 'not-proven',
+      externalBReceiptReplayExcluded: 'not-proven',
       agentASessionObserved: 'not-run',
       agentBCurrentToolGrantObserved: 'not-run',
     });
@@ -1048,17 +1051,20 @@ test('G5: real runner with local A and external Node argv B emits evidence-scope
     assert.equal(receipt.payloadBytes, PAYLOAD_BYTES.byteLength);
     assert.deepEqual(receipt.observations.map(({ id }) => id), [
       'local-a-consumer-receive',
-      'external-b-consumer-receive',
+      'external-b-receipt-json-observed',
       'identical-beyond-transport',
       'receipt-authority-flags-false',
       'ticket-transport-authority-none',
-      'same-bytes-local-a-external-b',
+      'receipt-declared-bytes-match',
       'local-a-widened-scope-rejected',
     ]);
     assert.ok(receipt.observations.every(({ ok }) => ok === true));
 
     const claims = receipt.claims;
-    assert.equal(claims.localAAndExternalBConsumerReceiptsObserved, true);
+    assert.equal(claims.localAConsumerAndExternalBReceiptJsonObserved, true);
+    assert.equal(claims.externalBConsumerInvocationVerified, 'not-proven');
+    assert.equal(claims.externalBPayloadRereadVerified, 'not-proven');
+    assert.equal(claims.externalBReceiptReplayExcluded, 'not-proven');
     assert.equal(claims.receiptDeclaresAuthorityAndWriterFalse, true);
     assert.equal(claims.identicalBeyondTransport, true);
     assert.equal(claims.realProductConsumerInBothHarnesses, 'not-proven');
@@ -1073,6 +1079,53 @@ test('G5: real runner with local A and external Node argv B emits evidence-scope
     assert.equal(claims.otherHarnessMcpPath, 'not-run');
     assert.equal(claims.originalSourcesRead, false);
     assert.equal(claims.meaningAccepted, false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('G5 replay counterexample: external B JSON can match without executing the Consumer', () => {
+  const directory = scratch();
+  try {
+    const ticketPath = writePair(directory);
+    const root = path.resolve(__dirname, '..');
+    const runner = path.join(root, 'scripts', 'handoff-harness-switch.cjs');
+    const consumer = path.join(root, 'bin', 'sho-inspect.cjs');
+    const labelB = 'replayed-json-b-label';
+
+    // Produce B's receipt BEFORE the runner starts. The external argv
+    // invoked later merely prints this file. It does NOT invoke the Consumer.
+    const prepared = spawnSync(process.execPath, [
+      consumer, 'handoff', ticketPath, '--harness', labelB, '--session', 'g5-switch',
+    ], { cwd: root, encoding: 'utf8', timeout: 20_000 });
+    assert.equal(prepared.status, 0, prepared.stderr);
+    const oldBReceipt = path.join(directory, 'preexisting-b-receipt.json');
+    fs.writeFileSync(oldBReceipt, prepared.stdout, 'utf8');
+
+    const replayOnly = String.raw`process.stdout.write(require('node:fs').readFileSync(process.argv[1], 'utf8'))`;
+    const result = spawnSync(process.execPath, [
+      runner, '--ticket', ticketPath,
+      '--harness-a', 'local-a-label',
+      '--harness-b', labelB,
+      '--harness-b-argv', process.execPath, '-e', replayOnly, oldBReceipt, '--',
+    ], { cwd: root, encoding: 'utf8', timeout: 45_000 });
+    // JSON equality and the same digest cannot attest the provenance of B.
+    // This local replay passes the limited JSON-comparison claim by design.
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(receipt.claim, 'local-consumer-vs-external-json-consistency-only');
+    assert.equal(receipt.executionPaths.externalBConsumerInvocationVerified, 'not-proven');
+    assert.equal(receipt.executionPaths.externalBPayloadRereadVerified, 'not-proven');
+    assert.equal(receipt.executionPaths.externalBReceiptReplayExcluded, 'not-proven');
+    assert.equal(receipt.claims.localAConsumerAndExternalBReceiptJsonObserved, true);
+    assert.equal(receipt.claims.realProductConsumerInBothHarnesses, 'not-proven');
+    assert.equal(receipt.claims.externalBConsumerInvocationVerified, 'not-proven');
+    assert.equal(receipt.claims.externalBReceiptReplayExcluded, 'not-proven');
+    assert.equal(receipt.claims.externalBPayloadRereadVerified, 'not-proven');
+    assert.ok(receipt.observations.some((x) =>
+      x.id === 'external-b-receipt-json-observed' && x.ok === true));
+    assert.ok(receipt.observations.every((x) =>
+      !x.id.includes('consumer-invocation-verified')));
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
