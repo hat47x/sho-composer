@@ -13,7 +13,7 @@
 | [SHO #42/#45〜#48 merged](https://github.com/hat47x/sho-composer/pull/48)：Audience拡大、外部BのReceipt再生、同一Markdown別TEI Source/Targetの実CLI負例 | 実外部B Consumer呼出、元TEI Sourceの再解決、Recipient/Network Grant |
 | [TEI #4507 merged](https://github.com/hat47x/tei-platform/pull/4507)：Fingerprint入力非破壊・図Node制限保持 | [#4514](https://github.com/hat47x/tei-platform/pull/4514) Source-only再資格、[#4513](https://github.com/hat47x/tei-platform/pull/4513) CRUD索引、[#4524](https://github.com/hat47x/tei-platform/pull/4524)同Kind ID衝突はDraft |
 
-本書の旧T/U/Vチケットの「未実装」「先に着手」は**2026-11-11時点の履歴**として読み、現行作業は後掲§6・§7を優先する。特にSHO #48の \`received\`・\`independentReread\` はMarkdown payloadの再読取であり、元TEI Workspace/Subjectを再解決した証明ではない。
+本書の旧T/U/Vチケットの「未実装」「先に着手」は**2026-11-11時点の履歴**として読み、現行作業は後掲§6・§7を優先する。特にSHO #48の `received`・`independentReread` はMarkdown payloadの再読取であり、元TEI Workspace/Subjectを再解決した証明ではない。
 
 ## 1. 利用できる既存ツール（次実装者はこれを使う）
 
@@ -119,11 +119,11 @@
 
 ## 6. 次の3つの製品間実証（2026-11-12更新）
 
-1. **QH-08 / 元TEI Source・Targetの実再束縛（最優先）**：固定した公開合成Workspace/Revisionで、TEIの既存Product \`CatalogWorkspace\`・\`LocateWorkspace\`・\`ReadWorkspaceSubject\`または対応する実CLIを使い、SHOで受領したHandoff票の \`target(kind,id)\` と元SourceのIdentity/Revision/Scopeを**独立したTEI実Read**に照合する。SHO #48の同一Markdown×別Source/別Target A/B/Cを再利用する。現票の \`originalSourcesRead=false\` をSHO自身が勝手にtrueへ書換えない。
+1. **QH-08 / 元TEI Source・Targetの実再束縛（最優先）**：固定した公開合成Workspace/Revisionで、TEIの既存Product `CatalogWorkspace`・`LocateWorkspace`・`ReadWorkspaceSubject`または対応する実CLIを使い、SHOで受領したHandoff票の `target(kind,id)` と元SourceのIdentity/Revision/Scopeを**独立したTEI実Read**に照合する。SHO #48の同一Markdown×別Source/別Target A/B/Cを再利用する。現票の `originalSourcesRead=false` をSHO自身が勝手にtrueへ書換えない。
 2. **QH-09 / 問い相対のRequired対Actual閉包**：同一Subjectでも要求が「一要素の存在」「全Relation/CRUD」「不存在」「権限付き更新」で異なる。問いごとのRequired Source/Relation/Rule/Provider・実ReadSet・実Consumer受領・現在Scope/Grantを別列で対照する。partial・0件・未解決・同名別Root・Source-only改版・A→B→Aを同一PASSへ潰さない。単純なMarkdown作業はTEIなしで継続できる。
-3. **QH-10 / 実外部Consumerの再生と開示資格**：SHO #47の「B側JSONを再利用してもA/B Receipt一致が成立する」反例を使い、当該AttemptでBの実Tool/Consumerが動いたことをHost側の実観測（実Process/Tool call/同一Payload再Read）と照合する。単なるBが返したJSON、Producerの\`productSkill\`宣言、Audience文字列、Pinの選択意図を資格証明にしない。実外部HarnessはTAI Ownerの独立Gateで検収する。
+3. **QH-10 / 実外部Consumerの再生と開示資格**：SHO #47の「B側JSONを再利用してもA/B Receipt一致が成立する」反例を使い、当該AttemptでBの実Tool/Consumerが動いたことをHost側の実観測（実Process/Tool call/同一Payload再Read）と照合する。単なるBが返したJSON、Producerの`productSkill`宣言、Audience文字列、Pinの選択意図を資格証明にしない。実外部HarnessはTAI Ownerの独立Gateで検収する。
 
-完了時は \`Required / Actually Loaded / Source Qualified / Delivered / Consumer Invoked / Current Disclosure / Independent Expected\` を**試験票**に並べ、対象HEAD、実Toolと回収したReceipt、NOT RUN部分を明記する。これは新公開Schema・共通Session Storeではない。
+完了時は `Required / Actually Loaded / Source Qualified / Delivered / Consumer Invoked / Current Disclosure / Independent Expected` を**試験票**に並べ、対象HEAD、実Toolと回収したReceipt、NOT RUN部分を明記する。これは新公開Schema・共通Session Storeではない。
 
 ## 7. 横断の引渡し・合否条件（新しい正本を作らない）
 
