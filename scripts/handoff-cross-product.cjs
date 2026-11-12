@@ -507,6 +507,9 @@ function main(rawSui, rawTei) {
     }
     observations.push({
       id: 'g4-n2-current-audience', ok: true,
+      check: 'expanded-audience-declaration-reread-only',
+      hostRecipientAuthorization: 'not-run',
+      audienceExpansionDenied: 'not-run',
       detail: 'expanded declaration reread from current ticket; Host Grant / widening denial NOT tested',
     });
     restoreTicket();
