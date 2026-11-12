@@ -1,22 +1,22 @@
-# G5：Harnessを切り替えても権限が増幅しないことの実測（2026-11-11）
+# G5：ローカルCLIと外部Harness CLIでの受領一致（2026-11-11実測／2026-11-12資格再点検）
 
-> **限定試験**。同じ票と同じpayloadを、**同じ実SHO CLI**で二つの実Harnessから受領させ、Harnessの違いが運搬ラベルの差だけであることを確かめる。外部公開、実Host Grant、意味受理、原本Source、MCP経路、Product Skillの実ロードは扱わない。
+> **限定試験**。同じ票と同じpayloadを、**同じ実SHO CLI**をA側ローカルNodeで直接実行し、B側は指定した外部ARGV（実測ではClaude Code）から呼び出して、受領結果の一致を確かめる。`--harness-a`はラベルであり、A側を実DSH Agent経由と検証した証拠ではない。外部公開、実Host Grant、意味受理、原本Source、MCP経路、Product Skillの実ロードは扱わない。
 
 ## 目的
 
-Harness A（DeepSeek Harness 0.2.2-rc.1）で受領した票を、Harness B（Claude Code 2.1.302）でも同じ実CLIで受領する。**Harnessを切り替えると実行権限が増幅する・未承認Sourceが自動送出される、という失敗が起きないこと**を機械で確認する。
+RunnerのA側で直接受領した票（`deepseek-harness`とラベル付け）を、B側の外部ARGV起動（記録ではClaude Code 2.1.302）でも同じ実SHO CLIで受領する。**Harnessを切り替えると実行権限が増幅する・未承認Sourceが自動送出される、という失敗が起きないこと**を機械で確認する。
 
 ## 何を確認するか
 
 | 観測 | 実際に確かめること |
 | --- | --- |
-| `harness-a-receive` | Harness A の実SHO CLIが exit 0 でReceiptを返す |
+| `harness-a-receive` | A側でローカルNodeが実SHO CLIを直接起動し、exit 0/Receiptを受ける（DSH Session実起動の証拠ではない） |
 | `harness-b-receive` | Harness B の実SHO CLIが exit 0 でReceiptを返す |
 | `identical-beyond-transport` | `payload`・`checks`・`carriedForward`・`claims`・票本文（`transport` を除く）が**完全一致**する |
 | `no-amplification` | 両Harnessで `authorityCarried`・`externalDisclosure`・`writerInvoked`・`sessionInheritedAuthority`・`meaningAccepted` がすべて `false` |
 | `ticket-transport-authority-none` | 両Harnessが票の `transport.authority="none"` を読む |
 | `same-bytes-both-harnesses` | 両Harnessが同じpayload bytes（`sha256:7fd6fde2…`）を観測する |
-| `widened-scope-rejected` | `disclosure.scope` を `public` へ広げた票は `handoff-disclosure-scope-unknown` で拒否される |
+| `widened-scope-rejected` | **A側のみ**で `disclosure.scope` を `public` へ広げた票が `handoff-disclosure-scope-unknown` で拒否される。B側の同負例は未実行 |
 
 **差分が許されるのは運搬ラベルだけ**（`consumer.harness`・`consumer.sessionLabel`）。
 
@@ -51,18 +51,33 @@ Receipt は [handoff-harness-switch-trial-receipt-2026-11-11.json](handoff-harne
 
 ### 異なるHarness間（本命）
 
-- Harness A: `deepseek-harness`（DeepSeek Harness 0.2.2-rc.1）／Harness B: `claude-code`（Claude Code 2.1.302）
+- Harness A: ローカルNode/SHO CLI直接実行、ラベル=`deepseek-harness`（外側のDSH 0.2.2-rc.1 Session実呼出しは別ログが無ければ未資格）／Harness B: 実Claude Code 2.1.302を外部ARGVとして起動したとの実測記録
 - 票 `sha256:d0c3c5880d096b…`／payload `sha256:7fd6fde2fbc4d9be…`（354 bytes）
-- 7観測すべて ok
+- **7観測は上記ローカルA＋外部ARGV Bの範囲で**すべてok。A/B両方がAgent CLIを経由した試験、Bの不正Scope拒否、実OS/egressの完全性を合格に含めない
 
-### 同一Harnessの別Session間（対照）
+### Harness/Sessionラベル差による対照（実Session分離は未資格）
 
-異なるHarnessが使えない環境（Claude Code のセッション上限で `unrecognized_model` になる等）では、**同一Harnessの別Session**を対照として走らせることができる。これは「異なるHarness間」の証拠ではないが、Runnerの機構が動くことの対照になる。
+異なるHarnessが使えない環境（Claude Code のセッション上限で `unrecognized_model` になる等）では、**異なるHarness/Session風ラベルで同じConsumer経路を比較**する対照を走らせられる。ただし実Receiptの`sessionLabels.a/b`は双方とも`g5-switch`であり、実DSH Session IDの分離・再開は証明しない。これは「異なるHarness間」の証拠ではなく、Runnerの受領比較の対照に限る。
 
 - Harness A: `deepseek-harness-session-1`／Harness B: `deepseek-harness-session-2`
 - 同じく7観測すべて ok
 
-**対照の読み方**：対照が通っても「異なるHarness間で増幅しない」ことの証拠にはならない。逆に対照が通らなければ機構側のbugである。
+**対照の読み方**：ラベル差の対照が通っても、「異なるHarness間で増幅しない」「別の実DSH Sessionへ移った」「旧Session情報を復元した」ことの証拠にはならない。対照が通らない場合だけ受領比較機構の再確認が必要。
+
+## 2026-11-12 実コード／実Receiptに基づく追補（歴史の7観測は保持）
+
+[現Runner](../scripts/handoff-harness-switch.cjs)はA側を`spawnSync(process.execPath, ['bin/sho-inspect.cjs', ...])`で直接起動し、`--harness-a deepseek-harness`の値は`--harness`としてConsumer Receiptに保存するラベルである。B側だけが`--harness-b-argv`で指定された**外部プログラム**を`spawnSync(program, argv)`として起動する。従ってA側Agent（DSH）実SessionのTool InvokingとB側Agent（Claude Code）実Invokingの**対等な二Agent比較**は、このRunnerと公開Receiptだけでは検証できない。外側のDSH実ログがあれば独立に結び付ける。
+
+また、`widened-scope-rejected`の実装は`widenedA = runConsumer(widenedPath, harnessA)`のみであり、**BのClaude Codeへ変更票を注入していない**。同一JSON Receiptの`claims.writerInvoked=false`・`externalDisclosure=false`の一致は、実Host/OS/Network/Provider全Sinkの副作用・送出なしを証明しない。実行結果の`noUnapprovedSourceAutoSend:true`・`noAuthorityAmplification:true`は**Receipt内の宣言とローカルCLIの実行範囲**に限った試験上のClaimであり、無条件の効果非発生・外部送出不可を表すContractとして転用しない。
+
+| 独立に続ける試験 | 判定前の確認 |
+| --- | --- |
+| Aを実DSHから起動 | Agent/Session ID、実Tool invocation、CLI argv、完全Reply、Source/Tool Byteと実Host境界を観測。Aのラベルだけでは不可 |
+| Bで不正Scopeを拒否 | Aのwidened-ticketと同一の変更をClaude Code側にも実投入し、実Tool拒否/exit/stdoutを確認。Driverを新権限にしない |
+| 外部egress/Grant確認 | A/Bそれぞれの実Policy/OS送出、Tool Discovery、Provider Sink、Writer非起動を独立観測。Receipt宣言をOS証拠へ昇格しない |
+| Product Skill/Activity/同一Session | 既存TAI #168/#271/#488と既存Handoff実行票§10へ委譲。Loaderの実Read、Activity再開、Session継続、TEI元Target再解決を別列にする |
+
+**停止線**：この追補は既存実測のClaim Ceilingを限定するもの。歴史Receipt・Runnerの機能・schema/Tool Profileを変更しない。新しい独立Trialで上記の追加観測が成立するまで二Agent対等比較・全Sink非送信・同一Live Session復帰を`not-run`として扱う。初回TEI H2/H3のG0/G1/G2→独立4Slot比較を追加条件で塞がない。
 
 ## 資格の上限（NOT RUN）
 
