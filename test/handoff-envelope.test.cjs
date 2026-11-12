@@ -1008,6 +1008,71 @@ test('G2-fix: unknown keys inside a known container are carried, not dropped', (
   }
 });
 
+test('G5: real runner with local A and external Node argv B emits evidence-scoped receipt', () => {
+  const directory = scratch();
+  try {
+    // Two *CLI routes* to the same real SHO Consumer, NOT two Agent sessions.
+    // The external argv executable is plain Node; this test never contacts an
+    // Agent provider or verifies OS / Host egress.
+    const ticketPath = writePair(directory);
+    const root = path.resolve(__dirname, '..');
+    const runner = path.join(root, 'scripts', 'handoff-harness-switch.cjs');
+    const consumer = path.join(root, 'bin', 'sho-inspect.cjs');
+    const result = spawnSync(process.execPath, [
+      runner, '--ticket', ticketPath,
+      '--harness-a', 'local-a-test-label',
+      '--harness-b', 'external-node-test-label',
+      '--harness-b-argv', process.execPath,
+      consumer, 'handoff', ticketPath,
+      '--harness', 'external-node-test-label', '--session', 'g5-switch', '--',
+    ], { cwd: root, encoding: 'utf8', timeout: 45_000 });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const receipt = JSON.parse(result.stdout);
+
+    assert.equal(receipt.scope, 'synthetic-local-a-external-b-consumer-receipt');
+    assert.equal(receipt.claim, 'consumer-receipt-consistency-only');
+    assert.deepEqual(receipt.executionPaths, {
+      a: 'local-node-direct-consumer',
+      b: 'external-argv-program',
+      agentASessionObserved: 'not-run',
+      agentBCurrentToolGrantObserved: 'not-run',
+    });
+    assert.equal(receipt.harnessA, 'local-a-test-label');
+    assert.equal(receipt.harnessB, 'external-node-test-label');
+    assert.equal(receipt.payloadSha256, 'sha256:' + PAYLOAD_SHA256);
+    assert.equal(receipt.payloadBytes, PAYLOAD_BYTES.byteLength);
+    assert.deepEqual(receipt.observations.map(({ id }) => id), [
+      'local-a-consumer-receive',
+      'external-b-consumer-receive',
+      'identical-beyond-transport',
+      'receipt-authority-flags-false',
+      'ticket-transport-authority-none',
+      'same-bytes-local-a-external-b',
+      'local-a-widened-scope-rejected',
+    ]);
+    assert.ok(receipt.observations.every(({ ok }) => ok === true));
+
+    const claims = receipt.claims;
+    assert.equal(claims.localAAndExternalBConsumerReceiptsObserved, true);
+    assert.equal(claims.receiptDeclaresAuthorityAndWriterFalse, true);
+    assert.equal(claims.identicalBeyondTransport, true);
+    assert.equal(claims.realProductConsumerInBothHarnesses, 'not-proven');
+    assert.equal(claims.noAuthorityAmplification, 'not-proven');
+    assert.equal(claims.noUnapprovedSourceAutoSend, 'not-proven');
+    assert.equal(claims.widenedScopeRejected, 'local-a-only');
+    assert.equal(claims.externalBWidenedScopeRejected, 'not-run');
+    assert.equal(claims.agentASessionToolInvocation, 'not-run');
+    assert.equal(claims.agentBCurrentGrantAndToolProfile, 'not-run');
+    assert.equal(claims.externalNetworkEgressAndAllSinks, 'not-run');
+    assert.equal(claims.otherHarnessSkillLoad, 'not-run');
+    assert.equal(claims.otherHarnessMcpPath, 'not-run');
+    assert.equal(claims.originalSourcesRead, false);
+    assert.equal(claims.meaningAccepted, false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 test('G2-fix: conversationHistory.note is carried verbatim', () => {
   const directory = scratch();
   try {
