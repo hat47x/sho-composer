@@ -984,8 +984,8 @@ test('G2-fix: unknown keys inside a known container are carried, not dropped', (
   try {
     const future = ticket();
     // A v1 Producer emits productSkill and a v1 consumer does not read it as a
-    // v1 field. It must not vanish: it is the record of which Product Skill was
-    // actually loaded.
+    // v1 field. It must not vanish, but it is the Producer's DECLARATION,
+    // not independently witnessed Product Skill load or Tool invocation.
     future.producer.productSkill = 'yi-tei-modeling@d0de429a';
     future.consumer.entrypoint = 'bin/sho-inspect.cjs handoff';
     // A genuinely unknown nested key, in a container the consumer does read.
@@ -1003,6 +1003,11 @@ test('G2-fix: unknown keys inside a known container are carried, not dropped', (
     // receipt, so a later reader can see what the ticket actually said.
     assert.equal(receipt.ticket.producerSkill, 'yi-tei-modeling@d0de429a');
     assert.equal(receipt.ticket.consumerEntrypoint, 'bin/sho-inspect.cjs handoff');
+    // The echoed Product Skill string is not a loader attestation.
+    const noSkillDeclared = receiveHandoff(writePair(directory, ticket()));
+    assert.deepEqual(receipt.claims, noSkillDeclared.claims);
+    assert.equal(receipt.claims.authorityCarried, false);
+    assert.equal(receipt.claims.writerInvoked, false);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
