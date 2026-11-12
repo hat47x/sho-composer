@@ -467,9 +467,9 @@ function receiveHandoff(ticketPath, { harness = null, sessionLabel = null } = {}
       transport: ticket.transport,
       // G2-fix: the v1 fields a v1 consumer does not read are still carried, so
       // the receipt records what the ticket actually said. Losing them would
-      // erase the record of which Product Skill was loaded, and which consumer
-      // entrypoint the ticket named. They live under `unknownFields` as the
-      // nested unknown keys they are, and are surfaced here for readability.
+      // erase the Producer's DECLARATION of a Product Skill and the named
+      // consumer entrypoint. Those declarations are NOT actual Skill Loader or
+      // invocation proof. Keep them under `unknownFields` and echo them here.
       producerSkill: (ticket.unknownFields.producer || {}).productSkill ?? null,
       consumerEntrypoint: (ticket.unknownFields.consumer || {}).entrypoint ?? null,
       conversationHistory: ticket.conversationHistory,
