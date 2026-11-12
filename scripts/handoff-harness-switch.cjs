@@ -79,7 +79,7 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     const childA = runConsumer(ticketPath, harnessA);
     if (childA.status !== 0) throw new Error('harness A consumer failed: ' + childA.stderr);
     receiptA = JSON.parse(childA.stdout);
-    observations.push({ id: 'harness-a-receive', ok: true,
+    observations.push({ id: 'local-a-consumer-receive', ok: true,
       detail: `local Node directly invoked SHO Consumer; harness label ${harnessA}` });
 
     // Harness B: an explicitly provided ARGV vector. The command is responsible
@@ -98,7 +98,7 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     const jsonStart = childB.stdout.indexOf('{');
     if (jsonStart < 0) throw new Error('harness B produced no JSON receipt:\n' + childB.stdout.slice(-1500));
     receiptB = JSON.parse(childB.stdout.slice(jsonStart, childB.stdout.lastIndexOf('}') + 1));
-    observations.push({ id: 'harness-b-receive', ok: true,
+    observations.push({ id: 'external-b-consumer-receive', ok: true,
       detail: `external argv program returned SHO Consumer receipt; harness label ${harnessB}` });
 
     if (receiptA.status !== 'received' || receiptB.status !== 'received') {
@@ -124,7 +124,7 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
       }
     }
     observations.push({
-      id: 'no-amplification', ok: true,
+      id: 'receipt-authority-flags-false', ok: true,
       detail: 'Consumer receipt flags are false only; Host Grant, effects and all external sinks not observed',
     });
 
@@ -141,7 +141,7 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
         receiptA.payload.byteLength !== receiptB.payload.byteLength) {
       throw new Error('one harness observed different payload bytes');
     }
-    observations.push({ id: 'same-bytes-both-harnesses', ok: true, detail: receiptA.payload.sha256.slice(0, 15) + '...' });
+    observations.push({ id: 'same-bytes-local-a-external-b', ok: true, detail: receiptA.payload.sha256.slice(0, 15) + '...' });
 
     // Test only the local A path for an invalid scope. The B external program is
     // NOT invoked with the widened ticket; B denial must remain NOT RUN.
@@ -153,7 +153,7 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     if (widenedA.status !== 2 || !widenedA.stderr.includes('handoff-disclosure-scope-unknown')) {
       throw new Error('harness A accepted a widened disclosure scope');
     }
-    observations.push({ id: 'widened-scope-rejected', ok: true,
+    observations.push({ id: 'local-a-widened-scope-rejected', ok: true,
       detail: 'local A only: handoff-disclosure-scope-unknown; external B not tested' });
 
     const receipt = {
