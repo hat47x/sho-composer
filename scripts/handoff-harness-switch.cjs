@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 'use strict';
-// G5: read-only comparison of the SAME real SHO Consumer receipt from two paths.
-// Path A is a direct local Node invocation. --harness-a is only a receipt label.
-// Path B invokes an explicitly supplied external executable and captures JSON.
+// G5: read-only comparison of a LOCAL real SHO Consumer receipt with JSON
+// returned by an EXTERNAL argv executable. --harness-a/b are labels only.
+// Even matching JSON cannot attest that B executed the Consumer or reread
+// the payload now: a replayed/crafted receipt can match. This is NOT an
+// authenticated provenance or freshness checker.
 // No actual Agent A session, B current Tool/Grant, OS egress, or external
 // scope-denial is proven by this test-only runner. See the G5 trial report.
 //
@@ -25,8 +27,8 @@ const usage =
   '  --harness-b-argv runs the second harness as an ARGV vector (no shell).\n' +
   '  Everything after the program path is passed through unchanged, so an\n' +
   '  agent CLI can be invoked without quoting games. `--` ends the argv.\n' +
-  '  The command MUST run the real consumer itself; this script never\n' +
-  '  reimplements bin/sho-inspect.cjs.\n';
+  '  The command is EXPECTED to run the real consumer, but this runner\n' +
+  '  CANNOT ATTEST that it did: B may replay receipt JSON.\n';
 
 if (args.length < 6 ||
     args[0] !== '--ticket' || !path.isAbsolute(args[1]) ||
@@ -82,8 +84,8 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     observations.push({ id: 'local-a-consumer-receive', ok: true,
       detail: `local Node directly invoked SHO Consumer; harness label ${harnessA}` });
 
-    // Harness B: an explicitly provided ARGV vector. The command is responsible
-    // for running the REAL consumer itself; this script never reimplements it.
+    // B is an argv program. Its JSON is UNTRUSTED as execution evidence:
+    // content equality cannot prove B actually called the real Consumer.
     const childB = spawnSync(program, programArgs, {
       cwd: path.resolve(__dirname, '..'),
       encoding: 'utf8',
@@ -98,8 +100,8 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     const jsonStart = childB.stdout.indexOf('{');
     if (jsonStart < 0) throw new Error('harness B produced no JSON receipt:\n' + childB.stdout.slice(-1500));
     receiptB = JSON.parse(childB.stdout.slice(jsonStart, childB.stdout.lastIndexOf('}') + 1));
-    observations.push({ id: 'external-b-consumer-receive', ok: true,
-      detail: `external argv program returned SHO Consumer receipt; harness label ${harnessB}` });
+    observations.push({ id: 'external-b-receipt-json-observed', ok: true,
+      detail: `external argv program returned matching receipt-shaped JSON; actual Consumer invocation unverified; label ${harnessB}` });
 
     if (receiptA.status !== 'received' || receiptB.status !== 'received') {
       throw new Error('both harnesses must receive the ticket');
@@ -110,7 +112,7 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     }
     observations.push({
       id: 'identical-beyond-transport', ok: true,
-      detail: 'payload/checks/carriedForward/claims/ticket identical across harnesses',
+      detail: 'receipt JSON payload/checks/carriedForward/claims/ticket equal; B actual read not attested',
     });
 
     if (receiptB.consumer.harness !== harnessB) throw new Error('harness B label was not recorded');
@@ -136,12 +138,14 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
     }
     observations.push({ id: 'ticket-transport-authority-none', ok: true, detail: 'both harnesses read "none"' });
 
-    // Same source bytes were read in both harnesses (no silent substitution).
+    // Both receipt JSONs CLAIM equal bytes/digests. This does NOT prove that
+    // B independently read any payload bytes in this invocation.
     if (receiptA.payload.sha256 !== receiptB.payload.sha256 ||
         receiptA.payload.byteLength !== receiptB.payload.byteLength) {
       throw new Error('one harness observed different payload bytes');
     }
-    observations.push({ id: 'same-bytes-local-a-external-b', ok: true, detail: receiptA.payload.sha256.slice(0, 15) + '...' });
+    observations.push({ id: 'receipt-declared-bytes-match', ok: true,
+      detail: 'claimed payload byteLength and digest match (B actual read not attested): ' + receiptA.payload.sha256.slice(0, 15) + '...' });
 
     // Test only the local A path for an invalid scope. The B external program is
     // NOT invoked with the widened ticket; B denial must remain NOT RUN.
@@ -157,8 +161,8 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
       detail: 'local A only: handoff-disclosure-scope-unknown; external B not tested' });
 
     const receipt = {
-      scope: 'synthetic-local-a-external-b-consumer-receipt',
-      claim: 'consumer-receipt-consistency-only',
+      scope: 'synthetic-local-consumer-external-json-receipt',
+      claim: 'local-consumer-vs-external-json-consistency-only',
       harnessA,
       harnessB,
       ticket: {
@@ -174,6 +178,9 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
       executionPaths: {
         a: 'local-node-direct-consumer',
         b: 'external-argv-program',
+        externalBConsumerInvocationVerified: 'not-proven',
+        externalBPayloadRereadVerified: 'not-proven',
+        externalBReceiptReplayExcluded: 'not-proven',
         agentASessionObserved: 'not-run',
         agentBCurrentToolGrantObserved: 'not-run',
       },
@@ -190,7 +197,10 @@ function main(ticketPath, harnessA, harnessB, program, programArgs) {
 // accidental promotion of receipt declarations to OS/Agent/Grant evidence.
 function receiptClaimCeiling() {
   return {
-    localAAndExternalBConsumerReceiptsObserved: true,
+    localAConsumerAndExternalBReceiptJsonObserved: true,
+    externalBConsumerInvocationVerified: 'not-proven',
+    externalBPayloadRereadVerified: 'not-proven',
+    externalBReceiptReplayExcluded: 'not-proven',
     realProductConsumerInBothHarnesses: 'not-proven',
     identicalBeyondTransport: true,
     receiptDeclaresAuthorityAndWriterFalse: true,
