@@ -11,7 +11,7 @@
 | [TEI #4467 merged](https://github.com/hat47x/tei-platform/pull/4467)：著者文を保持する再投影の5提案 | 自動マージ（意図的にしない）、現在の開示・業務受理 |
 | [SHO #40 merged](https://github.com/hat47x/sho-composer/pull/40)：Windows Node24で子プロセスopen/resumeの限定性能測定 | Wails画面・全OSの製品適格・実Harness Session |
 | [SHO #42/#45〜#48 merged](https://github.com/hat47x/sho-composer/pull/48)：Audience拡大、外部BのReceipt再生、同一Markdown別TEI Source/Targetの実CLI負例 | 実外部B Consumer呼出、元TEI Sourceの再解決、Recipient/Network Grant |
-| [TEI #4507 merged](https://github.com/hat47x/tei-platform/pull/4507)：Fingerprint入力非破壊・図Node制限保持 | [#4514](https://github.com/hat47x/tei-platform/pull/4514) Source-only再資格、[#4513](https://github.com/hat47x/tei-platform/pull/4513) CRUD索引、[#4524](https://github.com/hat47x/tei-platform/pull/4524)同Kind ID衝突はDraft |
+| TEI統合済み：[#4507](https://github.com/hat47x/tei-platform/pull/4507) Fingerprint入力非破壊・図Node制限、[#4514](https://github.com/hat47x/tei-platform/pull/4514) Source-only再資格、[#4513](https://github.com/hat47x/tei-platform/pull/4513) CRUD索引、[#4524](https://github.com/hat47x/tei-platform/pull/4524) 同Kind ID衝突 | SHOとの同一Attemptでの実Source再束縛、Owner意味受理は別途未実証 |
 
 本書の旧T/U/Vチケットの「未実装」「先に着手」は**2026-11-11時点の履歴**として読み、現行作業は後掲§6・§7を優先する。特にSHO #48の `received`・`independentReread` はMarkdown payloadの再読取であり、元TEI Workspace/Subjectを再解決した証明ではない。
 
@@ -139,8 +139,8 @@
 | --- | --- | --- |
 | 同一Markdown・同一Target ID・異なるTEI Source/Root | SHO payload受領は成功可。しかし元Sourceが未読込ならSource資格はunknown。別Root・同Revision digestだけで同一視しない | SHO #6/#19、TEI #2620/#3262、実ReadはTEI Owner |
 | Handoffの`target.kind=data`と実TEI Productの`semantic-data`を字面だけで等価とみなす | 実Qualified Kind Mappingが無い間はunresolved/unsupported。`tei://public-fixture`という合成locatorを元Source実Readの証拠にしない | SHO #48／TEI #2620/#3262（Source Owner） |
-| 同じRawなのにTarget IDを別Subjectへ変更 | Raw SHA一致でも意味対象の再Bindingは不可。同一Source offsetの別Subject・多重Relationも同様 | [TEI #4504 Draft](https://github.com/hat47x/tei-platform/pull/4504)／[TEI #4515](https://github.com/hat47x/tei-platform/issues/4515) |
-| 三要素図のAuthorityだけ改版、またはJSON整形のみ | [TEI #4514 Draft](https://github.com/hat47x/tei-platform/pull/4514) のSource-only staleを受け、SHO著者文を自動上書きせず表示/Review適格を再確認 | TEI #4475／SHO #6／#19 |
+| 同じRawなのにTarget IDを別Subjectへ変更 | Raw SHA一致でも意味対象の再Bindingは不可。同一Source offsetの別Subject・多重Relationも同様 | [TEI #4504 merged](https://github.com/hat47x/tei-platform/pull/4504)／[TEI #4515](https://github.com/hat47x/tei-platform/issues/4515) |
+| 三要素図のAuthorityだけ改版、またはJSON整形のみ | [TEI #4514 merged](https://github.com/hat47x/tei-platform/pull/4514) のSource-only staleを受け、SHO著者文を自動上書きせず表示/Review適格を再確認 | TEI #4475／SHO #6／#19 |
 | Bから同じReceipt JSONが再生される | Receipt byte一致はPASS可。ただしB実Consumer実行/Source再Read/Replay排除は未成立 | [SHO #47 merged](https://github.com/hat47x/sho-composer/pull/47)、TAI #168/#271 |
 | Audienceだけ拡大される／公開Slice同一で秘匿世界だけ変化 | Host/Recipient拒否を実観測しない限り開示許可を主張しない。秘密側Count/診断/ログ/Tooltipも公開差分で比較 | [SHO #42 merged](https://github.com/hat47x/sho-composer/pull/42)、TEI #2516、TAI #271 |
 | TEIモデルDraft→SHO Save/Resume→TEI再投影 | 著者の編集、Source/Generator版、現在Grant、Owner意味受理を別に保つ。[#4467](https://github.com/hat47x/tei-platform/pull/4467)の提案を無承認の実更新へ昇格しない | SHO #4/#6/#19、TEI #4317/#4467 |
