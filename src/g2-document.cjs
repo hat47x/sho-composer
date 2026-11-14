@@ -23,6 +23,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { TextDecoder } = require('node:util');
+const {
+  createGrant, evaluateTarget, realPathChanged, AuthorizationError
+} = require('./g2-authorization.cjs');
 
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
 const TEMP_PREFIX = '.sho-tmp-';
@@ -73,12 +76,20 @@ function describeEol(bytes) {
   };
 }
 
+// Observed file identity for a descriptor.
+//
+// Windows inode numbers routinely exceed Number.MAX_SAFE_INTEGER, so a numeric
+// `statSync` silently loses precision and `Number.isSafeInteger` then rejects
+// the value as unusable. A bigint stat keeps the identity exact on every
+// platform we run on; the fields are carried as strings so they survive JSON.
+// This is still only an OBSERVATION: inode reuse, hardlinks and a rename of
+// the same inode remain indistinguishable.
 function observableIdentity(stat) {
   if (!stat) return null;
-  if (!Number.isSafeInteger(stat.dev) || !Number.isSafeInteger(stat.ino) || stat.ino <= 0) {
-    return null;
-  }
-  return { dev: stat.dev, ino: stat.ino };
+  const dev = typeof stat.dev === 'bigint' ? stat.dev.toString() : String(stat.dev);
+  const ino = typeof stat.ino === 'bigint' ? stat.ino.toString() : String(stat.ino);
+  if (!dev || !ino || ino === '0') return null;
+  return { dev, ino };
 }
 
 function identityDiffers(a, b) {
@@ -122,7 +133,8 @@ function readRegularBounded(filename, io = fs, maxBytes = MAX_DOCUMENT_BYTES) {
   let fd;
   try {
     fd = io.openSync(filename, flags);
-    const stat = io.fstatSync(fd);
+    // bigint:true so Windows inode values stay exact (see observableIdentity).
+    const stat = io.fstatSync(fd, { bigint: true });
     if (!stat.isFile()) {
       throw new DocumentError('unsupported-input-type', 'Expected a regular file');
     }
@@ -173,11 +185,18 @@ function checkBomView(bomView, bytes) {
 }
 
 class DocumentSession {
-  constructor({ filePath, requestedPath, io, maxBytes, disk }) {
+  constructor({ filePath, requestedPath, io, maxBytes, disk, grant, resolvedRealPath }) {
     this.path = filePath;
     this.requestedPath = requestedPath === undefined ? filePath : requestedPath;
     this.io = io;
     this.maxBytes = maxBytes;
+    // ---- authorization (A-01) --------------------------------------------
+    // `grant` is the authorized root; `resolvedRealPath` is the real path of
+    // this document as observed at open time. Both are re-checked before any
+    // candidate file is opened. Without a grant, the session may still be
+    // opened read-only but save() refuses to publish.
+    this.grant = grant || null;
+    this.resolvedRealPath = resolvedRealPath || null;
     // ---- R0: what the disk held when the document was opened -------------
     this.disk = {
       sha256: disk.sha256,
@@ -432,6 +451,68 @@ class DocumentSession {
     return null;
   }
 
+  // A-01: re-evaluate the Grant right before a candidate file is opened.
+  // A-01: re-evaluate the Grant for one path.
+  //
+  // Order matters and is deliberate. save() first READS the document (a
+  // `target-missing-before-save` conflict is a read fact and is more specific
+  // than any authorization conclusion), then calls this. So:
+  //   - the requested path is gone        -> target-missing-before-save
+  //   - it exists but resolves outside   -> target-outside-authorized-root
+  //   - it resolves somewhere else now    -> resolved-path-changed
+  // All three are refusals with no write; none of them is a write fence.
+  //
+  // Returns null when the write may proceed, or a typed refusal.
+  _preflightAuthorization(targetPath) {
+    if (!this.grant) {
+      // No authorized root was named. The caller keeps the pre-Grant
+      // behaviour, but every receipt records that no Grant was asserted.
+      return null;
+    }
+    const decision = evaluateTarget(this.grant, targetPath, { io: this.io });
+    if (decision.status !== 'authorized') {
+      return {
+        status: decision.status === 'refused' ? 'conflict' : 'indeterminate',
+        reason: decision.reason,
+        effect: 'no-write',
+        errorCode: decision.errorCode || null,
+        authorization: decision.grant
+      };
+    }
+    // Only meaningful for the document's own path: the real path observed at
+    // open must still name the same resolved target.
+    if (path.resolve(targetPath) === path.resolve(this.path)) {
+      const changed = realPathChanged(this.resolvedRealPath, decision.grant.resolvedTarget);
+      if (changed.comparable && changed.changed) {
+        return {
+          status: 'conflict',
+          reason: 'resolved-path-changed',
+          effect: 'no-write',
+          authorization: decision.grant
+        };
+      }
+    }
+    return null;
+  }
+
+  _authorizationCoverage() {
+    if (!this.grant) {
+      return {
+        authorizedRootProvided: false,
+        authorizationBasis: 'not-asserted-by-caller',
+        osPermissionModelDelegated: true
+      };
+    }
+    return {
+      authorizedRootProvided: true,
+      authorizationBasis: 'explicit-root-realpath',
+      authorizedRootReal: this.grant.real,
+      osPermissionModelDelegated: true,
+      symlinkEscapeDetectedToRealPath: true,
+      hardlinkIdentityDetected: false
+    };
+  }
+
   _createTemp(effects) {
     const dir = path.dirname(this.path);
     const base = path.basename(this.path) + TEMP_PREFIX + process.pid + '-';
@@ -489,7 +570,8 @@ class DocumentSession {
         durabilityVerified: false,
         concurrentWriterFence: false,
         abaRewriteDetected: false,
-        referenceOrMeaningQualification: false
+        referenceOrMeaningQualification: false,
+        ...this._authorizationCoverage()
       }
     };
 
@@ -519,6 +601,14 @@ class DocumentSession {
         errorCode: preflight.code,
         guidance: 'Nothing was written; the document on disk could not be re-read.'
       };
+    }
+
+    // A-01: the Grant is re-evaluated before ANY outcome is reported, including
+    // the no-change case. A no-op save writes nothing, so this is not a write
+    // fence, but a receipt must not describe a document that has left the root.
+    const unauthorized = this._preflightAuthorization(this.path);
+    if (unauthorized) {
+      return { ...baseReceipt, ...unauthorized };
     }
 
     // No physical write at all when the buffer already equals the base and the
@@ -649,7 +739,24 @@ class DocumentSession {
       effects.renameCalls += 1;
       tempPath = null;
       stage = 'published-readback';
-      const published = readRegularBounded(this.path, this.io, this.maxBytes);
+      let published;
+      try {
+        published = readRegularBounded(this.path, this.io, this.maxBytes);
+      } catch (error) {
+        // The source file has already been replaced. A readback failure here
+        // is NOT "no write happened" and NOT "the save is verified": it is an
+        // effect of unknown content, reported at this exact stage.
+        return {
+          ...baseReceipt,
+          status: 'needs-reconciliation',
+          reason: 'published-readback-failed',
+          effect: 'source-file-replaced-content-unverified',
+          failedStage: stage,
+          errorCode: error.code || 'unknown',
+          createdFiles: effects.filesCreated.slice(),
+          writeCount: writeCount()
+        };
+      }
       if (!published.bytes.equals(candidate)) {
         return {
           ...baseReceipt,
@@ -730,6 +837,22 @@ class DocumentSession {
     }
     if (path.resolve(draftPath) === path.resolve(this.path)) {
       throw new DocumentError('same-target', 'A draft must be a distinct path');
+    }
+    // A-01: the draft destination is authorized by the same Grant as the
+    // document. A draft outside the root is refused before any file is made.
+    const unauthorizedForDraft = this._preflightAuthorization(draftPath);
+    if (unauthorizedForDraft) {
+      return {
+        kind: 'sho-g2-document-save',
+        saveReason: reason,
+        path: draftPath,
+        status: unauthorizedForDraft.status,
+        reason: unauthorizedForDraft.reason,
+        effect: 'no-write',
+        errorCode: unauthorizedForDraft.errorCode || null,
+        authorization: unauthorizedForDraft.authorization,
+        revision: 'unknown'
+      };
     }
     const candidate = Buffer.from(this._bytes);
     const effects = this.effects;
@@ -835,13 +958,33 @@ class DocumentSession {
 }
 
 function openDocument({
-  path: filePath, io = fs, maxBytes = MAX_DOCUMENT_BYTES, requestedPath
+  path: filePath, io = fs, maxBytes = MAX_DOCUMENT_BYTES, requestedPath, authorizedRoot = null
 } = {}) {
   if (typeof filePath !== 'string' || !filePath) {
     throw new DocumentError('invalid-path', 'A document path is required');
   }
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) {
     throw new DocumentError('invalid-limit', 'maxBytes must be a positive safe integer');
+  }
+  let grant = null;
+  if (authorizedRoot !== null) {
+    try {
+      grant = createGrant(authorizedRoot, { io });
+    } catch (error) {
+      if (error instanceof AuthorizationError) {
+        throw new DocumentError(error.code, String(error.message || error));
+      }
+      throw error;
+    }
+    // The document itself must already live inside the root that was named;
+    // otherwise the caller is describing a root that does not cover it.
+    const decision = evaluateTarget(grant, filePath);
+    if (decision.status !== 'authorized') {
+      throw new DocumentError(
+        decision.status === 'refused' ? 'outside-authorized-root' : 'authorization-indeterminate',
+        decision.reason
+      );
+    }
   }
   let read;
   try {
@@ -863,11 +1006,19 @@ function openDocument({
   }
   if (!strict) text = null;
   const bom = hasBom(bytes);
+  let resolvedRealPath = null;
+  try {
+    resolvedRealPath = io.realpathSync(filePath);
+  } catch {
+    resolvedRealPath = null;
+  }
   return new DocumentSession({
     filePath,
     requestedPath: requestedPath === undefined ? filePath : requestedPath,
     io,
     maxBytes,
+    grant,
+    resolvedRealPath,
     disk: {
       bytes,
       sha256: sha256Hex(bytes),

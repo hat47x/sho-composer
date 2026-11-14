@@ -185,10 +185,12 @@ test('D05 same bytes under a different file identity is refused before any write
   const replacement = path.join(root, 'replacement.md');
   fs.renameSync(doc, replacement);
   fs.copyFileSync(replacement, doc);
-  const current = fs.statSync(doc);
-  const distinguishable = openedIdentity && Number.isSafeInteger(current.ino) &&
-    current.ino > 0 &&
-    (openedIdentity.dev !== current.dev || openedIdentity.ino !== current.ino);
+  const current = fs.statSync(doc, { bigint: true });
+  // Identity fields are carried as strings so that Windows inode numbers,
+  // which exceed Number.MAX_SAFE_INTEGER, stay exact.
+  const distinguishable = openedIdentity !== null &&
+    openedIdentity.dev === current.dev.toString() &&
+    openedIdentity.ino !== current.ino.toString();
   if (!distinguishable) {
     session.close();
     t.skip('This filesystem does not expose distinguishable stable dev/ino for this case');
