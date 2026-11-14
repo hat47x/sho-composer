@@ -239,3 +239,44 @@ test('A-01i a draft inside the authorized root is created and never overwrites',
   assert.equal(fs.existsSync(path.join(outside, 'draft.md')), false);
   session.close();
 });
+
+// ---- Decision (Owner proxy, 2026-11-11): the Grant is optional by default,
+// ---- and a caller that needs the hard guarantee asks for it explicitly.
+
+test('A-01j requireAuthorizedRoot refuses to open without a named root', t => {
+  const { doc, raw } = workspace(t);
+  assert.throws(() => openDocument({ path: doc, requireAuthorizedRoot: true }),
+    { code: 'authorization-missing' });
+  // The document is untouched and no session exists.
+  assert.equal(fs.readFileSync(doc).equals(raw), true);
+});
+
+test('A-01j2 requireAuthorizedRoot with a valid root behaves exactly like A-01a', t => {
+  const { root, doc } = workspace(t);
+  const session = openDocument({
+    path: doc, authorizedRoot: root, requireAuthorizedRoot: true
+  });
+  session.replaceText({ oldText: '本文', newText: '本文（必須root）' });
+  const receipt = session.save();
+  assert.equal(receipt.status, 'saved');
+  assert.equal(receipt.coverage.authorizedRootProvided, true);
+  assert.equal(receipt.coverage.authorizationRequired, true);
+  assert.equal(fs.readFileSync(doc).toString('utf8').includes('本文（必須root）'), true);
+  session.close();
+});
+
+test('A-01j3 the no-Grant receipt states that authorization was not required', t => {
+  const { doc } = workspace(t);
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: '本文', newText: '本文（任意root）' });
+  const receipt = session.save();
+  assert.equal(receipt.coverage.authorizedRootProvided, false);
+  assert.equal(receipt.coverage.authorizationRequired, false);
+  assert.equal(receipt.coverage.authorizationBasis, 'not-asserted-by-caller');
+  session.close();
+
+  const required = openDocument({ path: doc, requireAuthorizedRoot: false });
+  const plain = required.save();
+  assert.equal(plain.coverage.authorizationRequired, false);
+  required.close();
+});

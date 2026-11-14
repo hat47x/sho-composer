@@ -1,6 +1,14 @@
-# ADR: Occurrence / Document Identity for SHO G2（決定案・Owner判断待ち）
+# ADR: Occurrence / Document Identity for SHO G2（Owner代理判断・2026-11-11）
 
-**2026-11-11 / Proposal, NOT ACCEPTED.** これは [A-04](https://github.com/hat47x/sho-composer/blob/feat/sho-g2-document-session-20261111/plan/design/SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md) の決定案である。**このADRが受理されるまで、永続Occurrence ID・Document IDを実装しない。**
+**2026-11-11 / Owner代理判断として採択（Owner本人の受領ではない）。** これは [A-04](https://github.com/hat47x/sho-composer/blob/feat/sho-g2-followup-20261111/plan/design/SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md) の決定案である。Ownerから「オーナー判断待ちは代行判断してください」の指示を受け、**(b)「IDを持たずbyte spanを都度解決」を採択する**と代行決定した。
+
+**採択：案 (b)** — Occurrence は「現在の文書 bytes＋現在の選択 span＋観測時刻」の組として都度生成する。永続IDは発行しない。Review はその組に紐づき、組が変われば `stale`。「前回と同じ出現か」は判定しない。
+
+**根拠**：SHOの現行契約は「raw bytes が正本」「保存 ≠ 整形」「不明は unknown」。IDを発行すると、その不明を「既知」に見せてしまい、別出現へのReview適用・別文書への出典引継ぎを招く。(a)は同一内容の別文書を同一視しA→B→Aで履歴を偽装する、(c)はStorage契約が必要で今は存在しない。
+
+**撤回条件**：利用者が「前回レビューした出現を追跡したい」と明確に要求し、かつ誤継承を防ぐ設計が独立Expectedで示された場合。(a)/(c)を再評価する。
+
+**このADRが採択されたことで実装すること**：永続Occurrence ID・Document IDは**実装しない**（＝現状維持）。`src/g2-references.cjs` の `id: 'ref-N'` はセッション内の連番であり永続IDではない、という注記を維持する。
 
 ## 1. 決定が必要な理由
 
@@ -42,18 +50,18 @@
 
 **棄却する案（a）**：content-addressed IDは魅力的だが、(i) 同一内容の別文書を同一視する、(ii) A→B→A で履歴を偽装する、(iii) OKF Concept ID と概念が衝突する。**少なくとも G2 では採用しない。**
 
-## 4. 実装上の帰結（受理された場合）
+## 4. 実装上の帰結（採択済み）
 
 1. `src/g2-references.cjs` の `id: 'ref-N'` は **セッション内の連番**であり、永続IDではないと明示する（現行コメントを維持・強化）。
 2. `review.appliesToFingerprint` は **観測 digest** に紐づく（現行どおり）。span を記録する場合は `review.appliesToSpan` を追加するが、**同一性の主張には使わない**。
 3. Document Identity は **Path + 観測 digest + 観測時刻** の組として Receipt に出す。`revision: 'unknown'` は維持。
 4. 「同じ文書か」を問う UI は、**必ず `unknown` を既定表示**にする。
 
-## 5. 受理・却下の判断基準
+## 5. 撤回の判断基準
 
-- **受理**：上記4点で、誤継承（別出現へのReview適用・別文書への出典引継ぎ）が起きないことを、独立Expectedで示せる。
-- **却下**：ユーザーが「前回レビューした出現を追跡したい」と明確に要求し、かつ (a)/(c) で誤継承を防ぐ設計が示された場合。
+- **撤回して (a)/(c) を再評価**：ユーザーが「前回レビューした出現を追跡したい」と明確に要求し、かつ誤継承（別出現へのReview適用・別文書への出典引継ぎ）を防ぐ設計が独立Expectedで示された場合。
+- **維持**：上記4点のまま、誤継承が起きないことを独立Expectedで示せる。
 
 ## 6. 状態
 
-**NOT IMPLEMENTED.** 本ADRは決定案の提示のみ。Occurrence ID・Document ID の実装、sidecar、Storage版tokenの同一性利用は **NOT RUN**。Owner（[#4](https://github.com/hat47x/sho-composer/issues/4)）の判断を待つ。
+**採択（Owner代理）・実装変更なし。** Occurrence ID・Document ID の永続実装、sidecar、Storage版tokenの同一性利用は **NOT RUN**（＝このADRの採択事項）。Owner（[#4](https://github.com/hat47x/sho-composer/issues/4)）の本人受領はまだ。

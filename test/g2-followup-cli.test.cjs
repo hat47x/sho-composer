@@ -141,3 +141,50 @@ test('C21 relocate refuses invalid relative paths before reading links', t => {
   assert.equal(result.status, 2, result.stderr);
   assert.equal(JSON.parse(result.stderr).error, 'invalid-document-path');
 });
+
+// ---- Decision (Owner proxy, 2026-11-11): the Grant is optional by default.
+
+test('C22 --require-root without --root is a typed usage error and writes nothing', t => {
+  const { doc } = workspace(t);
+  const before = fs.statSync(doc);
+  for (const args of [
+    ['open', doc, '--require-root'],
+    ['replace', doc, '--old', '本文', '--new', 'x', '--require-root'],
+    ['noop', doc, '--require-root'],
+    ['draft', doc, '--out', path.join(path.dirname(doc), 'd.md'), '--require-root']
+  ]) {
+    const result = run(args);
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(JSON.parse(result.stderr).error, 'authorization-missing');
+  }
+  assert.equal(fs.statSync(doc).mtimeMs, before.mtimeMs);
+  assert.equal(fs.readFileSync(doc, 'utf8'), '# 認可\r\n\r\n- 本文\r\n');
+  assert.deepEqual(fs.readdirSync(path.dirname(doc)).sort(), ['note.md']);
+});
+
+test('C23 --require-root with --root behaves like the plain root mode', t => {
+  const { root, doc } = workspace(t);
+  const opened = run(['open', doc, '--root', root, '--require-root']);
+  assert.equal(opened.status, 0, opened.stderr);
+  const profile = JSON.parse(opened.stdout);
+  assert.equal(profile.authorization.authorizedRootProvided, true);
+  assert.equal(profile.authorization.authorizationRequired, true);
+  assert.equal(profile.authorization.authorizedRootReal, fs.realpathSync(root));
+  const saved = run(['replace', doc, '--old', '本文', '--new', '本文（必須）',
+    '--root', root, '--require-root']);
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.equal(JSON.parse(saved.stdout).receipt.coverage.authorizationRequired, true);
+  assert.equal(fs.readFileSync(doc, 'utf8'), '# 認可\r\n\r\n- 本文（必須）\r\n');
+});
+
+test('C24 the default CLI mode still needs no root and says so', t => {
+  const { doc } = workspace(t);
+  const opened = run(['open', doc]);
+  assert.equal(opened.status, 0, opened.stderr);
+  const parsed = JSON.parse(opened.stdout);
+  assert.equal(parsed.authorization.authorizedRootProvided, false);
+  const saved = run(['replace', doc, '--old', '本文', '--new', '本文（既定）']);
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.equal(JSON.parse(saved.stdout).receipt.coverage.authorizationRequired, false);
+  assert.equal(fs.readFileSync(doc, 'utf8'), '# 認可\r\n\r\n- 本文（既定）\r\n');
+});
