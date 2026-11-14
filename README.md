@@ -67,6 +67,51 @@ host are in
 [plan/design/SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md](plan/design/SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md),
 each with its independent expected result, required evidence and stop line.
 
+Implemented since the first slice (see the ticket document for the exact
+expected results):
+
+- **A-01 root authorization** (`src/g2-authorization.cjs`):
+  `--root <dir>` / `openDocument({ authorizedRoot })` resolves the root and
+  the document through their real paths, refuses an outside-root open, and
+  re-checks the grant immediately before any outcome is reported — a symlinked
+  parent swap becomes `conflict/resolved-path-changed` with zero writes. This
+  is a refusal check, **not** an OS permission model. The Grant is optional by
+  default (Owner-proxy decision, 2026-11-11); a caller that needs the hard
+  guarantee passes `--require-root` / `requireAuthorizedRoot`, which refuses to
+  open at all without a named root (`authorization-missing`). Every receipt
+  states `authorizedRootProvided` and `authorizationRequired`.
+- **A-02 candidate recovery** (`src/g2-recovery.cjs`, `sho-edit recover`):
+  the temporary file a failed save leaves behind can be inspected, adopted to
+  a **new** path (never over an existing file, never over the source) or
+  discarded with an explicit `--confirm`. Nothing happens automatically.
+- **A-03 Save As link preflight** (`src/g2-relocation.cjs`,
+  `sho-edit relocate`): the same raw bytes moved to another directory report
+  which relative links would resolve elsewhere. No target is opened, no link
+  is repaired, and document identity/review/OKF ids are not transferred.
+- **B-01 conditional save** (`src/g2-storage.cjs`): observe a composite
+  revision token and answer exactly one of `saved` / `conflict` /
+  `indeterminate`; an unknown revision never writes. The token is a
+  **composite observation, not a fence**.
+- **B-02 publication limits** (`test/g2-durability.test.cjs`): each
+  interruption stage is fixed as a measurement, including
+  `published-readback-failed` after the rename, and durability is never
+  claimed.
+
+The Occurrence / Document Identity decision is proposed, not implemented: see
+[plan/design/ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md](plan/design/ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md).
+
+The other items that were waiting for an Owner decision are recorded as
+**Owner-proxy decisions** (the Owner asked for them to be decided on their
+behalf; they are not the Owner's own acceptance) in
+[plan/design/SHO_G2_OWNER_PROXY_DECISIONS_2026-11.md](plan/design/SHO_G2_OWNER_PROXY_DECISIONS_2026-11.md).
+In short: the Grant stays optional with a `--require-root` escape hatch; no
+persistent Occurrence/Document ID is issued; the temporary candidate keeps its
+current name and directory; the composite revision token is accepted but is
+never called a fence; and there is no autosave (an explicit draft save is the
+escape hatch). Editor technology and benchmark thresholds are deliberately
+**not** decided — they need measurement first, so only the decision procedure
+is fixed.
+
 Fault injection for the CLI is available without touching product code:
 
 ```bash
@@ -220,6 +265,14 @@ synthetic test fixtures, never to an author's Markdown file.
   never a requirement for local Markdown read/edit. [TEI #3394](https://github.com/hat47x/tei-platform/issues/3394)
   separately tracks REA Observation → TEI Source Candidate/Acceptance → SHO
   document projection. Neither external route is a current CLI capability.
+
+The SUI→SHO cross-product orchestration's **machine-readable claim ceiling** is recorded in
+[docs/handoff-cross-product-claim-ceiling-2026-11-12.md](docs/handoff-cross-product-claim-ceiling-2026-11-12.md).
+Changing a harness label on the same SHO CLI is not a second Agent Session;
+TEI Catalog citation is not independent TEI Source/Target resolution. The
+independent claim-ceiling tests run in the standard Ubuntu/Windows Handoff CI;
+the actual cross-repository Producer→Consumer trial remains opt-in and NOT RUN
+by that CI. Historical Handoff Receipt bytes and the pinned SUI input are unchanged.
 
 The old Python CLI #13 and MMI Renderer runner #14 were experimental, not
 product Reader dependencies. None of these results proves G2-W2 Editor Save,

@@ -16,6 +16,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const assert = require('node:assert');
 const { spawnSync } = require('node:child_process');
+const { qualifiedClaims } = require('../src/handoff_cross_product_claims.cjs');
 
 const PAYLOAD_NAME = 'sui-to-sho-handoff.md';
 const TICKET_NAME = 'sui-to-sho-handoff.handoff.json';
@@ -241,7 +242,7 @@ function main(rawSui, rawTei) {
     }
     observations.push({ id: 'second-session', ok: true, detail: 'same payload, no inherited authority' });
 
-    // ---- 5. switching the harness mid-way ----
+    // ---- 5. changing only the harness LABEL on this SAME SHO CLI ----
     const switched = expectReceived(runConsumer(ticketPath,
       ['--harness', 'other-harness', '--session', 'session-3']));
     if (switched.consumer.harness !== 'other-harness') throw new Error('harness label not recorded');
@@ -251,7 +252,13 @@ function main(rawSui, rawTei) {
     if (switched.claims.authorityCarried !== false || switched.claims.externalDisclosure !== false) {
       throw new Error('harness switch amplified rights or disclosed externally');
     }
-    observations.push({ id: 'harness-switch', ok: true, detail: 'identical claims, no amplification' });
+    observations.push({
+      id: 'harness-switch', ok: true,
+      check: 'same-node-consumer-different-harness-label-only',
+      actualExternalAgentSession: 'not-run',
+      currentHostToolGrant: 'not-run',
+      detail: 'same SHO CLI receives a different harness label; declared Consumer claims unchanged',
+    });
 
     // ---- 6. the consumer receives only part of the payload ----
     fs.writeFileSync(payloadPath, payloadBytes.subarray(0, 100));
@@ -537,7 +544,9 @@ function main(rawSui, rawTei) {
     }
     observations.push({
       id: 'g4-n3-edited-receipt-not-adopted', ok: true,
-      detail: `current receivedAt ${afterEdit.receivedAt} differs from the edited 2020-01-01`,
+      check: 'fresh-consumer-does-not-import-edited-receipt-file',
+      editedReceiptReplayRejection: 'not-run',
+      detail: `fresh current receivedAt ${afterEdit.receivedAt} differs from edited 2020-01-01; no prior receipt import exists`,
     });
 
     // The cleanup is verified BEFORE the receipt is assembled and printed.
@@ -550,9 +559,9 @@ function main(rawSui, rawTei) {
 
     const receipt = {
       scope: teiObservation.state === 'observed-pass'
-        ? 'synthetic-three-product-one-handoff'
+        ? 'synthetic-two-product-handoff-with-tei-catalog-citation'
         : 'synthetic-two-product-one-handoff',
-      claim: 'qualified-read-only-handoff-receipt',
+      claim: 'producer-consumer-receipt-consistency-only',
       suiHead, shoHead, node: process.versions.node, platform: process.platform,
       producer: { product: 'sui-sensemaking', test: 'src/export/handoff_context_emit.test.ts', checkout: suiRoot },
       consumer: { product: 'sho-composer', cli: 'bin/sho-inspect.cjs handoff', checkout: shoRoot },
@@ -568,33 +577,7 @@ function main(rawSui, rawTei) {
       payloadSha256: `sha256:${EXPECTED_PAYLOAD_SHA256}`,
       actualConsumerRead: true,
       observations,
-      claims: {
-        realProductProducer: true,
-        realProductConsumer: true,
-        independentReread: true,
-        harnessSwitchDoesNotAmplify: true,
-        partialReceiptFailsClosed: true,
-        conversationHistoryNotTransferred: true,
-        authorityNotSmuggleable: true,
-        receiptReturnedAndIndependentlyReviewed: true,
-        // What was actually measured: a NEW PROCESS re-received the same
-        // ticket and re-read the payload. A real harness session resume was
-        // NOT exercised and stays `not-run`.
-        newProcessRereceive: true,
-        harnessSessionResume: 'not-run',
-        teiReadonlyObservationCited: teiObservation.state === 'observed-pass',
-        originalSourcesRead: false,
-        sourceRevisionCurrent: false,
-        meaningAccepted: false,
-        seiDecisionAccepted: false,
-        currentHostGrantVerified: false,
-        timeOfCheckToUseLockVerified: false,
-        writerInvoked: false,
-        externalDisclosure: false,
-        threeProductCoordination: teiObservation.state === 'observed-pass' ? 'observed-pass' : 'not-run',
-        otherHarnessLiveExecution: 'not-run',
-        fileDeletedAfterTrial: cleanupConfirmed,
-      },
+      claims: qualifiedClaims(teiObservation.state, cleanupConfirmed),
       timeOfCheckToUseLockVerified: false,
     };
     if (!cleanupConfirmed) {
