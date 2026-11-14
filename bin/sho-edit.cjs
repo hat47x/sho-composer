@@ -17,6 +17,14 @@ const {
   openDocument, DocumentError, sha256Hex, readRegularBounded
 } = require('../src/g2-document.cjs');
 const { createReferenceRegister } = require('../src/g2-references.cjs');
+const {
+  inspectCandidate, adoptCandidateAs, discardCandidate
+} = require('../src/g2-recovery.cjs');
+const {
+  inspectSaveAsLinkImpact, checkRelativeDocumentPath, RelocationError
+} = require('../src/g2-relocation.cjs');
+const { createGrant } = require('../src/g2-authorization.cjs');
+const { RecoveryError } = require('../src/g2-recovery.cjs');
 
 const EXIT_OK = 0;
 const EXIT_USAGE = 2;
@@ -79,24 +87,118 @@ function documentProfile(session, extra = {}) {
   };
 }
 
-function commandOpen({ positional }) {
-  if (positional.length !== 1) return fail('usage', 'Usage: sho-edit open <document.md>');
-  const session = openDocument({ path: positional[0] });
-  const profile = documentProfile(session);
+function commandOpen({ positional, flags }) {
+  if (positional.length !== 1) {
+    return fail('usage', 'Usage: sho-edit open <document.md> [--root <dir>]');
+  }
+  const session = openDocument(withRoot(positional[0], flags));
+  const profile = documentProfile(session, {
+    authorization: session.grant ? {
+      authorizedRootReal: session.grant.real,
+      resolvedDocumentReal: session.resolvedRealPath
+    } : { authorizedRootProvided: false }
+  });
   process.stdout.write(JSON.stringify(profile, null, 2) + '\n');
   session.close();
   return EXIT_OK;
 }
 
+function withRoot(documentPath, flags) {
+  const root = typeof flags.root === 'string' ? flags.root : null;
+  return root ? { path: documentPath, authorizedRoot: root } : { path: documentPath };
+}
+
+// ---- A-02 candidate recovery -------------------------------------------
+function commandRecover({ positional, flags }) {
+  if (positional.length !== 1) {
+    return fail('usage',
+      'Usage: sho-edit recover <candidate> [--target <document.md>] [--expect-sha <hex>] ' +
+      '[--adopt-as <new.md>] [--discard --confirm]');
+  }
+  const candidatePath = positional[0];
+  const targetPath = typeof flags.target === 'string' ? flags.target : null;
+  const expectedSha256 = typeof flags['expect-sha'] === 'string' ? flags['expect-sha'] : null;
+  try {
+    if (flags.discard === true) {
+      const result = discardCandidate({ candidatePath, confirm: flags.confirm === true });
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      return result.status === 'discarded' || result.status === 'already-absent'
+        ? EXIT_OK : EXIT_RECONCILE;
+    }
+    if (typeof flags['adopt-as'] === 'string') {
+      const result = adoptCandidateAs({
+        candidatePath, destinationPath: flags['adopt-as'], expectedSha256
+      });
+      process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+      return result.status === 'adopted' ? EXIT_OK :
+        (result.status === 'rejected' ? EXIT_CONFLICT : EXIT_RECONCILE);
+    }
+    const result = inspectCandidate({ candidatePath, targetPath, expectedSha256 });
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    return EXIT_OK;
+  } catch (error) {
+    return reportTyped(error);
+  }
+}
+
+// ---- A-03 Save As link preflight ---------------------------------------
+function commandRelocate({ positional, flags }) {
+  if (positional.length !== 1) {
+    return fail('usage',
+      'Usage: sho-edit relocate <document.md> --from <workspace-relative> --to <workspace-relative> [--root <dir>]');
+  }
+  if (typeof flags.from !== 'string' || typeof flags.to !== 'string') {
+    return fail('usage', 'relocate requires --from and --to workspace-relative paths');
+  }
+  // Path shapes are validated BEFORE the document is read, so an invalid
+  // request cannot report a byte-level outcome.
+  try {
+    checkRelativeDocumentPath(flags.from, 'source document path');
+    checkRelativeDocumentPath(flags.to, 'destination path');
+  } catch (error) {
+    return reportTyped(error);
+  }
+  let bytes;
+  try {
+    bytes = readWholeFile(positional[0]);
+  } catch (error) {
+    return reportTyped(error);
+  }
+  let grant = null;
+  if (typeof flags.root === 'string') {
+    try {
+      grant = createGrant(flags.root);
+    } catch (error) {
+      return reportTyped(error);
+    }
+  }
+  try {
+    const result = inspectSaveAsLinkImpact({
+      sourceBytes: bytes,
+      sourceDocumentPath: flags.from,
+      saveAsDocumentPath: flags.to,
+      grant
+    });
+    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+    if (result.destinationAuthorization &&
+        result.destinationAuthorization.status !== 'authorized') {
+      return EXIT_CONFLICT;
+    }
+    return EXIT_OK;
+  } catch (error) {
+    return reportTyped(error);
+  }
+}
+
 function commandReplace({ positional, flags }) {
   if (positional.length !== 1) {
-    return fail('usage', 'Usage: sho-edit replace <document.md> --old <text> --new <text> [--occurrence N] [--save-as <path>]');
+    return fail('usage', 'Usage: sho-edit replace <document.md> --old <text> --new <text> [--occurrence N] [--save-as <path>] [--root <dir>]');
   }
   if (typeof flags.old !== 'string' || typeof flags.new !== 'string') {
     return fail('usage', 'replace requires --old and --new text values');
   }
   const occurrence = flags.occurrence === undefined ? null : Number(flags.occurrence);
-  const session = openDocument({ path: positional[0] });
+  const session = openDocument(withRoot(positional[0], flags));
   let edit;
   try {
     edit = session.replaceText({
@@ -111,8 +213,7 @@ function commandReplace({ positional, flags }) {
     const draft = session.saveDraftAs({ draftPath: String(flags['save-as']) });
     process.stdout.write(JSON.stringify({ edit, preview, draft }, null, 2) + '\n');
     session.close();
-    return draft.status === 'saved' ? EXIT_OK :
-      (draft.status === 'rejected' ? EXIT_CONFLICT : EXIT_RECONCILE);
+    return exitFor(draft);
   }
   const receipt = session.save({ reason: 'cli-replace' });
   process.stdout.write(JSON.stringify({ edit, preview, receipt }, null, 2) + '\n');
@@ -120,9 +221,9 @@ function commandReplace({ positional, flags }) {
   return exitFor(receipt);
 }
 
-function commandNoop({ positional }) {
+function commandNoop({ positional, flags }) {
   if (positional.length !== 1) return fail('usage', 'Usage: sho-edit noop <document.md>');
-  const session = openDocument({ path: positional[0] });
+  const session = openDocument(withRoot(positional[0], flags));
   const receipt = session.save({ reason: 'cli-no-change-save' });
   process.stdout.write(JSON.stringify({
     receipt,
@@ -137,7 +238,7 @@ function commandDraft({ positional, flags }) {
   if (positional.length !== 1 || typeof flags.out !== 'string') {
     return fail('usage', 'Usage: sho-edit draft <document.md> --out <new-draft.md>');
   }
-  const session = openDocument({ path: positional[0] });
+  const session = openDocument(withRoot(positional[0], flags));
   if (typeof flags.old === 'string' && typeof flags.new === 'string') {
     try {
       session.replaceText({ oldText: flags.old, newText: flags.new });
@@ -276,11 +377,17 @@ const TYPED_INPUT_CODES = new Set([
   'split-surrogate', 'non-roundtrippable-edit', 'text-view-unavailable', 'document-closed',
   'same-target', 'output-too-large', 'invalid-utf8', 'unsupported-input-type',
   'input-too-large', 'invalid-snapshot', 'unknown-reference', 'invalid-fingerprint',
-  'invalid-root', 'invalid-fetcher', 'invalid-review-status'
+  'invalid-root', 'invalid-fetcher', 'invalid-review-status',
+  // A-01/A-02/A-03 typed codes.
+  'root-not-found', 'root-not-directory', 'root-resolve-failed',
+  'outside-authorized-root', 'authorization-indeterminate', 'invalid-grant',
+  'invalid-document-path', 'not-a-candidate', 'confirmation-required',
+  'invalid-fetch-result', 'candidate-digest-mismatch'
 ]);
 
 function reportTyped(error) {
-  const code = error instanceof DocumentError ? error.code : 'invalid-input';
+  const code = error instanceof DocumentError || error instanceof RecoveryError ||
+    error instanceof RelocationError ? error.code : (error.code || 'invalid-input');
   process.stderr.write(JSON.stringify({
     error: code, message: String(error.message || error)
   }) + '\n');
@@ -299,7 +406,8 @@ function exitFor(receipt) {
 
 function main(argv) {
   if (argv.length === 0) {
-    return fail('usage', 'Usage: sho-edit <open|replace|noop|draft|references|acquire|verify> ...');
+    return fail('usage',
+      'Usage: sho-edit <open|replace|noop|draft|references|acquire|verify|recover|relocate> ...');
   }
   const [command, ...rest] = argv;
   const parsed = parseArgs(rest);
@@ -312,11 +420,15 @@ function main(argv) {
       case 'references': return commandReferences(parsed);
       case 'acquire': return commandAcquire(parsed);
       case 'verify': return commandVerify(parsed);
+      case 'recover': return commandRecover(parsed);
+      case 'relocate': return commandRelocate(parsed);
       default:
         return fail('usage', 'Unknown command: ' + command);
     }
   } catch (error) {
-    if (error instanceof DocumentError) return reportTyped(error);
+    if (error instanceof DocumentError || error instanceof RelocationError) {
+      return reportTyped(error);
+    }
     const code = error.code === 'ENOENT' ? 'not-found' :
       (error.code === 'EACCES' || error.code === 'EPERM' ? 'permission-denied' : 'read-failed');
     process.stderr.write(JSON.stringify({

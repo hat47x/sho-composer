@@ -11,11 +11,24 @@ on:
     paths:
       - 'src/g2-document.cjs'
       - 'src/g2-references.cjs'
+      - 'src/g2-authorization.cjs'
+      - 'src/g2-recovery.cjs'
+      - 'src/g2-relocation.cjs'
+      - 'src/g2-storage.cjs'
       - 'bin/sho-edit.cjs'
       - 'test/g2-document.test.cjs'
       - 'test/g2-references.test.cjs'
       - 'test/g2-edit-cli.test.cjs'
+      - 'test/g2-authorization.test.cjs'
+      - 'test/g2-recovery.test.cjs'
+      - 'test/g2-relocation.test.cjs'
+      - 'test/g2-followup-cli.test.cjs'
+      - 'test/g2-storage.test.cjs'
+      - 'test/g2-durability.test.cjs'
+      - 'test/helpers/cli-io-hook.cjs'
       - 'plan/design/SHO_G2_W2_DOCUMENT_SESSION_MIN_2026-11.md'
+      - 'plan/design/SHO_G2_NEXT_EXECUTION_TICKETS_2026-11.md'
+      - 'plan/design/ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md'
       - 'package.json'
       - '.github/workflows/sho-g2-document.yml'
 
@@ -49,5 +62,17 @@ jobs:
         run: npm run test:references
       - name: Authoring CLI round trip across processes
         run: npm run test:cli
+      - name: A-01 root / realpath authorization
+        run: npm run test:a01
+      - name: A-02 candidate recovery inspect/adopt/discard
+        run: npm run test:a02
+      - name: A-03 Save As nominal link preflight
+        run: npm run test:a03
+      - name: A-01..A-03 at the CLI process boundary
+        run: npm run test:followup
+      - name: B-01 composite revision token conditional save
+        run: npm run test:b01
+      - name: B-02 publication and durability limit measurement
+        run: npm run test:b02
       - name: Explicit qualification limit
-        run: echo "One-document raw byte save/reopen, conflict refusal, no-op write 0 and explicit reference acquisition are demonstrated here. This is NOT an Editor host, a Storage version fence/CAS, an atomic/durable publish guarantee, crash recovery, a reference resolver for MMI/TEI/OKF, an external delivery path or Owner acceptance."
+        run: echo "One-document raw byte save/reopen, conflict refusal, no-op write 0, explicit reference acquisition, realpath-only root authorization, human-directed candidate recovery, nominal Save As link reporting, a composite revision token that REFUSES on mismatch and never writes on unknown, and publication-stage limit measurement are demonstrated here. This is NOT an Editor host, a real Storage version fence/CAS, an atomic/durable publish guarantee, crash recovery, a reference resolver for MMI/TEI/OKF, an external delivery path or Owner acceptance."

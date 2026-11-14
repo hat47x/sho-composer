@@ -94,4 +94,19 @@ Ubuntu・Windowsとも **completed/success**、fail 0。
 - **no-op Saveの二重断定**：write回数0に加え **temp file 0件・mtime不変** も独立検証する（D02・C03）。
 - **引用Registerの副作用**：文書保存に副作用を要求しない（DCM-01準拠）。Registerの保存は任意Export/Import（R11）のみ。
 
-**Claim ceiling**：本実装は「一つのMarkdown文書を開き・編集し・保存し・閉じて・別Processで再開できる」ことと、「その経路で原文byte・BOM・改行・未定義参照を保ち、外部同時変更を検出して書込みを拒否し、保存失敗を要照合として報告できる」ことを示す。Editor完成・Storage保証・意味査読・納品・Owner受理は**示さない**。
+## 7. 後続チケットの実装状況（2026-11-11 追補）
+
+| チケット | 状態 | 成果物／テスト |
+| --- | --- | --- |
+| A-01 Root/realpath認可 | **実装済み** | `src/g2-authorization.cjs`／`test/g2-authorization.test.cjs`（A-01a〜g） |
+| A-02 候補Recovery | **実装済み** | `src/g2-recovery.cjs`／`test/g2-recovery.test.cjs`（A-02a〜e） |
+| A-03 Save As Preflight | **実装済み** | `src/g2-relocation.cjs`／`test/g2-relocation.test.cjs`（A-03a〜c） |
+| A-04 Occurrence/Document Identity | **決定案のみ（未受理）** | `ADR_SHO_OCCURRENCE_DOCUMENT_IDENTITY_2026-11.md` |
+| A-05 CLI障害注入の常設化 | **実装済み・CI常設** | `test/helpers/cli-io-hook.cjs`／C10〜C14 |
+| B-01 条件付きSave（合成token） | **実装済み（fenceではない）** | `src/g2-storage.cjs`／`test/g2-storage.test.cjs`（B-01a〜g） |
+| B-02 公開・耐久性の限界測定 | **実装済み（保証ではない）** | `test/g2-durability.test.cjs`（B-02a〜e） |
+| B-03／C-01〜C-04／D-01〜D-02／E-01〜E-04 | **未着手** | チケット文書に独立Expectedのみ |
+
+**実装中に発見・修正した実バグ**：Windowsで`statSync`の`ino`が`Number.MAX_SAFE_INTEGER`を超え、identity比較が「不明」に落ちていた（`{ bigint: true }`と文字列化で厳密化）。rename後のreadback失敗が汎用catchに落ちて`effect: source-file-unchanged`と言い得た（`published-readback-failed`として`source-file-replaced-content-unverified`を返すよう修正）。
+
+**Claim ceiling**：本実装は「一つのMarkdown文書を開き・編集し・保存し・閉じて・別Processで再開できる」ことと、「その経路で原文byte・BOM・改行・未定義参照を保ち、外部同時変更を検出して書込みを拒否し、保存失敗を要照合として報告できる」ことを示す。加えて、**root認可（realpath比較による拒否）**、**人間の明示操作による候補Recovery**、**名目リンク比較のみのSave As Preflight**、**合成tokenによる条件付き判断**、**公開段階の限界測定**を示す。Editor完成・Storage保証（fence/CAS/原子的公開/耐久性）・意味査読・納品・Owner受理は**示さない**。
