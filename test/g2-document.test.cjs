@@ -135,6 +135,79 @@ test('D02 no-change save performs zero physical writes and leaves the file untou
   session.close();
 });
 
+test('D02a one session saves twice, then rejects an external edit', t => {
+  const raw = Buffer.concat([BOM, utf8('A\r\n🐻\n末尾')]);
+  const b = Buffer.concat([BOM, utf8('BB\r\n🐻\n末尾')]);
+  const c = Buffer.concat([BOM, utf8('CCC\r\n🐻\n末尾')]);
+  const { doc, root } = setup(t, raw);
+  const { io, writes } = countingIo();
+  const session = openDocument({ path: doc, io });
+  session.replaceText({ oldText: 'A', newText: 'BB' });
+  const first = session.save();
+  assert.equal(first.status, 'saved');
+  assert.equal(first.base.sha256, sha256Hex(raw));
+  assert.equal(first.writeBytes, b.length);
+  assert.equal(first.createdFiles.length, 1);
+  assert.deepEqual(fs.readFileSync(doc), b);
+  assert.deepEqual(session.getBaseBytes(), b);
+  assert.equal(session.disk.sha256, sha256Hex(b));
+  assert.deepEqual(session.disk.fileIdentity, first.publishedFileIdentity);
+  assert.equal(session.bufferGeneration, 1);
+  assert.equal(session.isDirty(), false);
+  const writesBefore = writes.length;
+  const noop = session.save();
+  assert.equal(noop.status, 'saved');
+  assert.equal(noop.effect, 'no-physical-write');
+  assert.equal(noop.writeCount, 0);
+  assert.deepEqual(noop.createdFiles, []);
+  assert.equal(writes.length, writesBefore);
+  assert.deepEqual(fs.readdirSync(root), ['note.md']);
+  session.replaceText({ oldText: 'BB', newText: 'CCC' });
+  assert.equal(session.isDirty(), true);
+  assert.deepEqual(session.previewChanges().blocks[0].removedLines, ['\uFEFFBB\r']);
+  const second = session.save();
+  assert.equal(second.status, 'saved');
+  assert.equal(second.base.sha256, sha256Hex(b));
+  assert.equal(second.writeBytes, c.length);
+  assert.equal(second.createdFiles.length, 1);
+  assert.deepEqual(fs.readFileSync(doc), c);
+  assert.deepEqual(session.getBaseBytes(), c);
+  assert.equal(session.bufferGeneration, 2);
+  assert.equal(session.isDirty(), false);
+  assert.equal(session.disk.eol.crlf, 1);
+  assert.equal(session.disk.eol.lf, 1);
+  assert.equal(session.disk.revision, 'unknown');
+
+  const external = utf8('external D');
+  fs.writeFileSync(doc, external);
+  session.replaceText({ oldText: 'CCC', newText: 'mine' });
+  const pending = session.getBytes();
+  const conflict = session.save();
+  assert.equal(conflict.status, 'conflict');
+  assert.equal(conflict.writeCount, 0);
+  assert.deepEqual(fs.readFileSync(doc), external);
+  assert.deepEqual(session.getBaseBytes(), c);
+  assert.deepEqual(session.getBytes(), pending);
+  assert.equal(session.isDirty(), true);
+  session.close();
+});
+
+test('D02b Save As does not advance the original document base', t => {
+  const raw = utf8('A');
+  const { doc, root } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: 'A', newText: 'B' });
+  const draft = path.join(root, 'draft.md');
+  assert.equal(session.saveDraftAs({ draftPath: draft }).status, 'saved');
+  assert.deepEqual(fs.readFileSync(draft), utf8('B'));
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  assert.deepEqual(session.getBaseBytes(), raw);
+  assert.equal(session.isDirty(), true);
+  assert.equal(session.save().status, 'saved');
+  assert.deepEqual(session.getBaseBytes(), utf8('B'));
+  session.close();
+});
+
 test('D03 external editor change between open and save is a conflict with no write', t => {
   const raw = rawDraft();
   const { doc, root } = setup(t, raw);
