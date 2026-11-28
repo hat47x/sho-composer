@@ -161,7 +161,8 @@ function utf16SpanToByteSpan(text, startUtf16, endUtf16) {
   if (endUtf16 < startUtf16) {
     throw new DocumentError('invalid-span', 'Span end must not precede its start');
   }
-  if (startUtf16 > text.length || endUtf16 > text.length) {
+  if (startUtf16 < 0 || endUtf16 < 0 ||
+      startUtf16 > text.length || endUtf16 > text.length) {
     throw new DocumentError('invalid-span', 'Span must stay inside the editor view');
   }
   if (splitSurrogate(text, startUtf16) || splitSurrogate(text, endUtf16)) {
