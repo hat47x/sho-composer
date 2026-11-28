@@ -202,7 +202,7 @@ class DocumentSession {
     this.grant = grant || null;
     this.resolvedRealPath = resolvedRealPath || null;
     this.requireAuthorizedRoot = requireAuthorizedRoot === true;
-    // ---- R0: what the disk held when the document was opened -------------
+    // ---- R0: last independently observed saved base ---------------------
     this.disk = {
       sha256: disk.sha256,
       byteLength: disk.byteLength,
@@ -548,7 +548,10 @@ class DocumentSession {
     this._assertOpen();
     const effects = this.effects;
     const writeCallsAtStart = effects.writeCalls;
+    const writeBytesAtStart = effects.writeBytes;
+    const createdFilesAtStart = effects.filesCreated.length;
     const writeCount = () => effects.writeCalls - writeCallsAtStart;
+    const createdFiles = () => effects.filesCreated.slice(createdFilesAtStart);
     const candidate = Buffer.from(this._bytes);
     const baseReceipt = {
       kind: 'sho-g2-document-save',
@@ -656,7 +659,7 @@ class DocumentSession {
           reason: 'temp-create-failed',
           effect: 'no-write',
           errorCode: temp.code,
-          createdFiles: effects.filesCreated.slice()
+          createdFiles: createdFiles()
         };
       }
       fd = temp.fd;
@@ -676,7 +679,7 @@ class DocumentSession {
           failedStage: stage,
           errorCode: error.code || 'unknown',
           candidatePath: tempPath,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -693,7 +696,7 @@ class DocumentSession {
           effect: 'candidate-file-may-exist',
           failedStage: stage,
           candidatePath: tempPath,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -710,7 +713,7 @@ class DocumentSession {
           effect: 'candidate-file-may-exist',
           errorCode: error.code || 'unknown',
           candidatePath: tempPath,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -724,7 +727,7 @@ class DocumentSession {
             sha256: sha256Hex(target.bytes), byteLength: target.bytes.length
           },
           candidatePath: tempPath,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -736,7 +739,7 @@ class DocumentSession {
           reason: 'target-file-identity-changed-before-replace',
           effect: 'candidate-file-may-exist',
           candidatePath: tempPath,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -760,7 +763,7 @@ class DocumentSession {
           effect: 'source-file-replaced-content-unverified',
           failedStage: stage,
           errorCode: error.code || 'unknown',
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -771,7 +774,7 @@ class DocumentSession {
           reason: 'published-readback-mismatch',
           effect: 'source-file-replaced-content-unverified',
           failedStage: stage,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -790,6 +793,26 @@ class DocumentSession {
         directoryFsync = error.code === 'EPERM' || error.code === 'EISDIR' ||
           error.code === 'EINVAL' ? 'unsupported' : 'failed';
       }
+      // Only a verified publication advances the comparison base. The
+      // receipt above still describes the previous base for this attempt.
+      // Keep the editor mode and generation unchanged; saving is not editing.
+      const savedBytes = Buffer.from(published.bytes);
+      const bom = hasBom(savedBytes);
+      let strict = false;
+      try {
+        strict = Buffer.from(decodeStrict(savedBytes), 'utf8').equals(savedBytes);
+      } catch (_) { /* raw-only sessions may contain non-UTF-8 bytes */ }
+      this.disk = {
+        sha256: sha256Hex(savedBytes),
+        byteLength: savedBytes.length,
+        bomPresent: bom,
+        bomOffsetBytes: bom ? 3 : 0,
+        eol: describeEol(savedBytes),
+        utf8Strict: strict,
+        fileIdentity: published.identity,
+        revision: 'unknown'
+      };
+      this.diskBytes = savedBytes;
       this.dirty = false;
       this.saved = {
         sha256: sha256Hex(candidate),
@@ -805,8 +828,8 @@ class DocumentSession {
         reason: 'explicit-save',
         effect: 'source-file-replaced',
         writeCount: writeCount(),
-        writeBytes: effects.writeBytes,
-        createdFiles: effects.filesCreated.slice(),
+        writeBytes: effects.writeBytes - writeBytesAtStart,
+        createdFiles: createdFiles(),
         saved: {
           sha256: sha256Hex(candidate),
           byteLength: candidate.length,
@@ -829,7 +852,7 @@ class DocumentSession {
         failedStage: stage,
         errorCode: error.code || 'unknown',
         candidatePath: tempPath,
-        createdFiles: effects.filesCreated.slice(),
+        createdFiles: createdFiles(),
         writeCount: writeCount()
       };
     }
