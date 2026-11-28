@@ -427,6 +427,48 @@ test('D15 a selection that bisects a surrogate pair is rejected', t => {
   session.close();
 });
 
+test('D15a negative UTF-16 offsets never change the editing buffer or disk', t => {
+  const raw = Buffer.concat([BOM, utf8('A🐻Z')]);
+  const { doc, root } = setup(t, raw);
+  const { io, writes } = countingIo();
+  const session = openDocument({ path: doc, io });
+  for (const bomView of ['preserve', 'strip-one']) {
+    for (const [startUtf16, endUtf16] of [[-1, -1], [-99, -99], [-1, 0]]) {
+      assert.throws(() => session.splice({
+        startUtf16, endUtf16, text: 'x', bomView
+      }), { code: 'invalid-span' });
+      assert.deepEqual(session.getBytes(), raw);
+      assert.equal(session.bufferGeneration, 0);
+      assert.equal(session.isDirty(), false);
+      assert.deepEqual(fs.readFileSync(doc), raw);
+      assert.deepEqual(fs.readdirSync(root), ['note.md']);
+      assert.equal(writes.length, 0);
+    }
+  }
+  // Legitimate boundaries remain usable in either explicitly selected view.
+  session.splice({ startUtf16: 0, endUtf16: 0, text: '前', bomView: 'strip-one' });
+  session.splice({ startUtf16: 6, endUtf16: 6, text: '後', bomView: 'preserve' });
+  assert.deepEqual(session.getBytes(), Buffer.concat([BOM, utf8('前A🐻Z後')]));
+  assert.equal(session.bufferGeneration, 2);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  session.close();
+});
+
+test('D15b negative positions in an empty document are refused; zero is valid', t => {
+  const { doc } = setup(t, Buffer.alloc(0));
+  const session = openDocument({ path: doc });
+  assert.throws(() => session.splice({ startUtf16: -1, endUtf16: -1, text: 'x' }),
+    { code: 'invalid-span' });
+  assert.equal(session.bufferGeneration, 0);
+  assert.equal(session.isDirty(), false);
+  assert.deepEqual(session.getBytes(), Buffer.alloc(0));
+  session.splice({ startUtf16: 0, endUtf16: 0, text: 'x' });
+  assert.deepEqual(session.getBytes(), utf8('x'));
+  assert.equal(session.bufferGeneration, 1);
+  assert.deepEqual(fs.readFileSync(doc), Buffer.alloc(0));
+  session.close();
+});
+
 test('D16 the edited document is bounded before any candidate file is created', t => {
   const raw = Buffer.alloc(MAX_DOCUMENT_BYTES, 0x61);
   const { doc } = setup(t, raw);
