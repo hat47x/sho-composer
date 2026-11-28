@@ -588,6 +588,106 @@ test('D15b negative positions in an empty document are refused; zero is valid', 
   session.close();
 });
 
+test('D21 captured edit changes only the selected block and not its example', t => {
+  const prefix = Buffer.concat([BOM, utf8('# 検査🔎\r\n\r\n```markdown\r\n| no |\r\n```\r\n\r\n```tei-table\r\n| ')]);
+  const suffix = utf8(' |\r\n```\r\n\r\n```unknown\n保留\n');
+  const raw = Buffer.concat([prefix, utf8('no'), suffix]);
+  const expected = Buffer.concat([prefix, utf8('yes'), suffix]);
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  const captured = session.captureEditBuffer();
+  assert.deepEqual(captured.bytes, raw);
+  assert.equal(captured.basis.bufferSha256, sha256Hex(raw));
+  captured.bytes.fill(0);
+  assert.deepEqual(session.getBytes(), raw);
+  const patch = {
+    basis: captured.basis, startByte: prefix.length, endByte: prefix.length + 2,
+    expectedBytes: utf8('no'), bytes: utf8('yes')
+  };
+  const result = session.applyCapturedEdit(patch);
+  assert.equal(result.effect, 'buffer-only');
+  assert.equal(result.bufferGeneration, 1);
+  assert.deepEqual(session.getBytes(), expected);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  assert.throws(() => session.applyCapturedEdit(patch), { code: 'stale-edit-basis' });
+  assert.deepEqual(session.getBytes(), expected);
+  assert.equal(session.save().status, 'saved');
+  assert.deepEqual(fs.readFileSync(doc), expected);
+  session.close();
+});
+
+test('D22 unchanged target bytes and A-B-A do not revive a captured edit', t => {
+  const raw = utf8('```tei-table\n| no |\n```\n');
+  const changed = utf8('```txt-table\n| no |\n```\n');
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  const { basis } = session.captureEditBuffer();
+  const patch = { basis, startByte: 15, endByte: 17,
+    bytes: utf8('yes'), expectedBytes: utf8('no') };
+  assert.deepEqual(raw.subarray(15, 17), utf8('no'));
+  session.replaceText({ oldText: 'tei-table', newText: 'txt-table' });
+  assert.deepEqual(session.getBytes(), changed);
+  assert.deepEqual(changed.subarray(15, 17), utf8('no'));
+  assert.throws(() => session.applyCapturedEdit(patch), { code: 'stale-edit-basis' });
+  assert.deepEqual(session.getBytes(), changed);
+  assert.equal(session.bufferGeneration, 1);
+  session.replaceText({ oldText: 'txt-table', newText: 'tei-table' });
+  assert.deepEqual(session.getBytes(), raw);
+  assert.equal(session.isDirty(), false);
+  assert.equal(session.bufferGeneration, 2);
+  assert.throws(() => session.applyCapturedEdit(patch), { code: 'stale-edit-basis' });
+  assert.equal(session.bufferGeneration, 2);
+  assert.deepEqual(session.getBytes(), raw);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  session.close();
+});
+
+test('D23 capture from another session or a mismatched fragment is rejected', t => {
+  const raw = utf8('no');
+  const { doc, root } = setup(t, raw);
+  const other = path.join(root, 'other.md');
+  fs.writeFileSync(other, raw);
+  const first = openDocument({ path: doc });
+  const second = openDocument({ path: other });
+  const reopened = openDocument({ path: doc });
+  const patch = { basis: first.captureEditBuffer().basis,
+    startByte: 0, endByte: 2, bytes: utf8('yes'), expectedBytes: raw };
+  for (const session of [second, reopened]) {
+    assert.throws(() => session.applyCapturedEdit(patch), { code: 'stale-edit-basis' });
+    assert.equal(session.bufferGeneration, 0);
+    assert.deepEqual(session.getBytes(), raw);
+    session.close();
+  }
+  assert.throws(() => first.applyCapturedEdit({ ...patch, expectedBytes: utf8('xx') }),
+    { code: 'fragment-mismatch' });
+  assert.throws(() => first.applyCapturedEdit({ ...patch, expectedBytes: null }),
+    { code: 'invalid-edit-basis' });
+  assert.deepEqual(first.getBytes(), raw);
+  assert.equal(first.bufferGeneration, 0);
+  assert.equal(first.isDirty(), false);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  assert.deepEqual(fs.readFileSync(other), raw);
+  first.close();
+  assert.throws(() => first.applyCapturedEdit(patch), { code: 'document-closed' });
+});
+
+test('D24 buffer basis remains current after a verified save without editing', t => {
+  const { doc } = setup(t, utf8('A'));
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: 'A', newText: 'B' });
+  const { basis } = session.captureEditBuffer();
+  assert.equal(session.save().status, 'saved');
+  assert.equal(session.bufferGeneration, 1);
+  session.applyCapturedEdit({ basis, startByte: 0, endByte: 1,
+    bytes: utf8('C'), expectedBytes: utf8('B') });
+  assert.deepEqual(session.getBytes(), utf8('C'));
+  assert.deepEqual(fs.readFileSync(doc), utf8('B'));
+  assert.deepEqual(session.getBaseBytes(), utf8('B'));
+  assert.equal(session.bufferGeneration, 2);
+  assert.equal(session.isDirty(), true);
+  session.close();
+});
+
 test('D16 the edited document is bounded before any candidate file is created', t => {
   const raw = Buffer.alloc(MAX_DOCUMENT_BYTES, 0x61);
   const { doc } = setup(t, raw);
