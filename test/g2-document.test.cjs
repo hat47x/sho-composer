@@ -208,6 +208,52 @@ test('D02b Save As does not advance the original document base', t => {
   session.close();
 });
 
+test('D02c unverified publication does not advance the saved base', t => {
+  const raw = utf8('A');
+  const { doc } = setup(t, raw);
+  let failReadback = false;
+  let renamed = false;
+  const io = {
+    ...fs,
+    constants: fs.constants,
+    renameSync(from, to) {
+      fs.renameSync(from, to);
+      renamed = true;
+    },
+    openSync(file, flags, ...rest) {
+      if (failReadback && renamed && path.resolve(String(file)) === path.resolve(doc) &&
+          typeof flags === 'number') {
+        const error = new Error('injected published readback failure');
+        error.code = 'EIO';
+        throw error;
+      }
+      return fs.openSync(file, flags, ...rest);
+    }
+  };
+  const session = openDocument({ path: doc, io });
+  session.replaceText({ oldText: 'A', newText: 'B' });
+  assert.equal(session.save().status, 'saved');
+  session.replaceText({ oldText: 'B', newText: 'C' });
+  renamed = false;
+  failReadback = true;
+  const uncertain = session.save();
+  assert.equal(uncertain.status, 'needs-reconciliation');
+  assert.equal(uncertain.failedStage, 'published-readback');
+  assert.equal(uncertain.base.sha256, sha256Hex(utf8('B')));
+  assert.deepEqual(session.getBaseBytes(), utf8('B'));
+  assert.deepEqual(session.getBytes(), utf8('C'));
+  assert.equal(session.saved.sha256, sha256Hex(utf8('B')));
+  assert.equal(session.isDirty(), true);
+  assert.equal(session.bufferGeneration, 2);
+  assert.deepEqual(fs.readFileSync(doc), utf8('C'));
+  failReadback = false;
+  const retry = session.save();
+  assert.equal(retry.status, 'conflict');
+  assert.equal(retry.writeCount, 0);
+  assert.deepEqual(session.getBaseBytes(), utf8('B'));
+  session.close();
+});
+
 test('D03 external editor change between open and save is a conflict with no write', t => {
   const raw = rawDraft();
   const { doc, root } = setup(t, raw);
