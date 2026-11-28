@@ -219,6 +219,8 @@ class DocumentSession {
     this._text = disk.text;
     this.textMode = disk.utf8Strict ? 'utf-8-exact' : 'raw-bytes-only';
     this.bufferGeneration = 0;
+    // Ephemeral session identity; never persisted or used as a write Grant.
+    this._editSessionId = crypto.randomUUID();
     this.dirty = false;
     this.closed = false;
     // ---- last accepted save ---------------------------------------------
@@ -251,6 +253,44 @@ class DocumentSession {
   getBytes() {
     this._assertOpen();
     return Buffer.from(this._bytes);
+  }
+
+  // Capture the exact buffer read by an asynchronous editor/diagnostic task.
+  // Bytes are a detached copy; the basis is not a semantic or disk authority.
+  captureEditBuffer() {
+    this._assertOpen();
+    const bytes = this.getBytes();
+    return {
+      basis: Object.freeze({
+        sessionId: this._editSessionId,
+        bufferGeneration: this.bufferGeneration,
+        bufferSha256: sha256Hex(bytes)
+      }),
+      bytes
+    };
+  }
+
+  // The caller must resolve the exact fragment from the captured snapshot.
+  // Check and splice synchronously; no asynchronous callback may intervene.
+  // This guard is for buffer currency, NOT plugin/Role qualification or save.
+  applyCapturedEdit({ basis, startByte, endByte, bytes, expectedBytes } = {}) {
+    this._assertOpen();
+    if (!basis || typeof basis.sessionId !== 'string' ||
+        !Number.isSafeInteger(basis.bufferGeneration) ||
+        basis.bufferGeneration < 0 ||
+        typeof basis.bufferSha256 !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(basis.bufferSha256) ||
+        !Buffer.isBuffer(expectedBytes)) {
+      throw new DocumentError('invalid-edit-basis',
+        'Expected a captured buffer basis and exact fragment bytes');
+    }
+    if (basis.sessionId !== this._editSessionId ||
+        basis.bufferGeneration !== this.bufferGeneration ||
+        basis.bufferSha256 !== sha256Hex(this._bytes)) {
+      throw new DocumentError('stale-edit-basis',
+        'Edit was prepared against a different session or buffer generation');
+    }
+    return this.spliceBytes({ startByte, endByte, bytes, expectedBytes });
   }
 
   getBaseBytes() {
