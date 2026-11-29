@@ -261,7 +261,9 @@ test('F11 live fence consumer checks both scope and current buffer before editin
     { code: 'unmapped-fence' });
   assert.throws(() => applyFenceBodyEdit(session, { ...edit, startByte: 14, endByte: 16 }),
     { code: 'outside-fence-body' });
-  assert.throws(() => applyFenceBodyEdit(session, { ...edit, bytes: utf8('```\n') }),
+  assert.throws(() => applyFenceBodyEdit(session, { ...edit,
+    startByte: prefix.length - 2, endByte: prefix.length + 5,
+    expectedBytes: utf8('| no |\n'), bytes: utf8('```\n') }),
     { code: 'fence-boundary-changed' });
   assert.deepEqual(session.getEditHistoryState(), history);
   assert.equal(session.bufferGeneration, 0);
