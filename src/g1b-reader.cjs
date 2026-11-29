@@ -333,6 +333,28 @@ function planFenceBodyEdit(raw, {
   };
 }
 
+// Synchronous structural edit consumer for a selected fence. Recheck the
+// session basis and re-plan against the actual current buffer, not against
+// a mutable candidate prepared earlier. No semantic qualification is made:
+// a trusted format adapter must resolve its Role and implementation first.
+// This changes only the working buffer, never a TEI or Markdown disk source.
+function applyFenceBodyEdit(session, {
+  basis, ordinal, expectedInfo, startByte, endByte, bytes, expectedBytes,
+  frontmatter = 'unspecified'
+} = {}) {
+  const currency = session.checkEditBufferBasis(basis);
+  if (currency !== 'current') {
+    throw new ReaderError('fence-edit-basis-' + currency, 'Fence selection is not current');
+  }
+  const captured = session.captureEditBuffer();
+  const plan = planFenceBodyEdit(captured.bytes, {
+    sourceSha256: basis.bufferSha256, ordinal, expectedInfo,
+    startByte, endByte, bytes, expectedBytes, frontmatter,
+    maxBytes: Math.min(session.maxBytes, MAX_SOURCE_BYTES)
+  });
+  return session.applyCapturedEdit({ ...plan, basis });
+}
+
 module.exports = {
-  inspectRaw, inspectFences, planFenceBodyEdit, ReaderError, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES, GRAMMAR_SCOPE
+  inspectRaw, inspectFences, planFenceBodyEdit, applyFenceBodyEdit, ReaderError, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES, GRAMMAR_SCOPE
 };
