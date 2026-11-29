@@ -164,12 +164,23 @@
 - **Done means**：実VS Codeで「選択→局所編集→保存→再Open」が通り、非対象byteが不変。
 - **非目標**：独自Webview・共通State Engine（実測で不足が判明するまで必須化しない）。
 
+**2026-11-29 実証更新（PR #54）**：固定HEAD `a227cf9580f97b5430063f91f25e1d77728376e2` のCI 7/7成功。[実Hostのrun 46261942900](https://github.com/hat47x/sho-composer/actions/runs/46261942900) でNode 21/21、実VS Code 1.144.0/Linuxのreceiptを確認。既存mapper＋DocumentSessionを実Editor選択に接続し、BOM・CRLF・絵文字・重複文字列の第二出現を保持して、局所編集→Undo/Redo→対象タブ閉鎖→SHOの明示保存→独立raw再読取→実Editor再表示まで成立した。TextDocumentは閉じたタブとは寿命が別で、同一objectの再利用時には版増加と全文一致を検査した。**C-01の限定縦断は成立**。ただしE01〜17の全負例を実Hostで再現したわけではなく、Windows実Host、人間による承認、VS Code自身の保存、製品Editorの採用は未実証。正式TEI Sourceの受理はTEI #4583に残す。
+
 ### C-02 dirty buffer・autosave方針（Owner判断）
 
 - **目的**：未保存bufferの扱いを決める。現状はclose/クラッシュで失われる（明示済み）。
 - **最小実装（判断後の選択肢）**：(a) autosave無し＋復元なし（現状）、(b) 明示「下書き保存」で `saveDraftAs`、(c) 一定時間後の自動別Draft。**勝手に(b)/(c)を増やさない。**
 - **独立Expected**：ED-05（IME未確定中にIndex/Diagnostic後着）を、Editorの世代固定で検証。
 - **Done means**：Ownerが方針を決め、実装がそれに一致する。
+
+**2026-11-29 実証更新（PR #54）**：同じ固定HEADの実Hostで、実VS Code bufferの未保存変更、複数選択、native Undo後の旧編集候補・遅延診断の拒否を検証済み。選択移動のみでは文書全体の診断を失効させない。これは現在のclean-only Adapterにおける拒否試験であり、未保存bufferの双方向同期を実装したものではない。autosave方針は変更しない。
+
+**次の受入条件**（GUX-3→GUX-4、およびTEI #1551/#2497の型付き投影・表示切替との接続）：
+
+- 文書制作コアを共有し、Editor表示の切替によって同じ編集セッションを作り直さない。原文・編集世代・履歴・dirty状態と表示言語・表示順・フォーカスを区別する。
+- 型付き表・フォーム・個別Editorからの操作は、選択されたTEI Reader/Role/型/Operationの契約を通じて同じ局所編集経路に渡す。表示ラベルや行番号だけで対象を特定しない。TEI管理Sourceの正式保存・業務DB更新を通常Markdown Writerで代替しない。
+- 実IME入力のcomposition開始・更新・確定・取消を実Editorで観測し、未確定中の診断/補完・表示切替による入力の上書きや選択喪失を検査する。合成イベントだけを実IMEの成功にしない。表示更新だけなら原文・履歴を変更しないこと、確定編集後は旧候補を拒否することを独立期待とする。
+- 製品Editor候補の比較では、既存の軽量なソース表示と標準Markdown編集を保ち、CodeMirror 6は比較候補とする。VS Code実Hostの試験結果を製品Shellの採用に転用しない。TEI型付きUIの成熟した部品から利用し、第二の意味Parser/Writer/状態正本を設けない。
 
 ### C-03 執筆Benchmark（基線）
 
