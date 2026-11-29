@@ -834,6 +834,39 @@ test('D30 raw-byte undo and redo preserve invalid UTF-8 exactly', t => {
   session.close();
 });
 
+test('D31 invalid UTF-16 replacements never become silent U+FFFD edits', t => {
+  const raw = Buffer.concat([BOM, utf8('A🐻\r\n末尾')]);
+  const { doc, root } = setup(t, raw);
+  const { io, writes } = countingIo();
+  const session = openDocument({ path: doc, io });
+  const captured = session.captureEditBuffer();
+  const history = session.getEditHistoryState();
+  for (const invalid of ['\uD800', '\uDC00', 'x\uD800y', '\uDC00\uD800']) {
+    assert.throws(() => session.splice({ startUtf16: 1, endUtf16: 2, text: invalid }),
+      { code: 'non-roundtrippable-edit' });
+    assert.throws(() => session.replaceText({ oldText: 'A', newText: invalid }),
+      { code: 'non-roundtrippable-edit' });
+    assert.deepEqual(session.getBytes(), raw);
+    assert.equal(session.bufferGeneration, 0);
+    assert.equal(session.checkEditBufferBasis(captured.basis), 'current');
+    assert.deepEqual(session.getEditHistoryState(), history);
+    assert.equal(session.isDirty(), false);
+    assert.deepEqual(fs.readFileSync(doc), raw);
+    assert.equal(writes.length, 0);
+    assert.deepEqual(fs.readdirSync(root), ['note.md']);
+  }
+  // A complete supplementary scalar and an intentionally typed replacement
+  // character are valid input. Neither is automatically normalized away.
+  session.splice({ startUtf16: 0, endUtf16: 1, bomView: 'strip-one', text: '🔎\uFFFD' });
+  const expected = Buffer.concat([BOM, utf8('🔎\uFFFD🐻\r\n末尾')]);
+  assert.deepEqual(session.getBytes(), expected);
+  assert.equal(session.getEditHistoryState().undoCount, 1);
+  session.undo();
+  assert.deepEqual(session.getBytes(), raw);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  session.close();
+});
+
 test('D16 the edited document is bounded before any candidate file is created', t => {
   const raw = Buffer.alloc(MAX_DOCUMENT_BYTES, 0x61);
   const { doc } = setup(t, raw);
