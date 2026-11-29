@@ -58,6 +58,49 @@ CLI 14/14 on Ubuntu and 13/14 on Windows, where the single skip is the
 conditional `dev/ino` case C11). A green job is **not** product acceptance or
 Owner approval.
 
+### Shared editing core (SHO #19, integration candidate)
+
+The headless document session is the starting point for both SHO and the
+future TEI Studio editor. It is not a second semantic model or TEI Source
+Writer. The following are local module interfaces, not a frozen plugin ABI:
+
+| Interface | Responsibility |
+| --- | --- |
+| `captureEditBuffer()` / `checkEditBufferBasis()` | Exact buffer bytes and snapshot-local session/generation/digest; discard delayed results from older edits, even after an undo to identical bytes. |
+| `applyCapturedEdit()` | Explicit raw fragment edit after checking the same basis and expected bytes. |
+| `undo()` / `redo()` / `getEditHistoryState()` | Shared local history across editing surfaces and verified saves; bounded changed-fragment payload (provisional 128 operations / 4 MiB). |
+| `inspectFences(raw, options)` | Read-only discovery and exact byte ranges for supported top-level, unindented, explicitly closed CommonMark fences. |
+| `planFenceBodyEdit()` / `applyFenceBodyEdit()` | Constrain a patch to the chosen fence body, recheck its structure and current buffer before applying. No implicit disk write. |
+
+A verified save updates the comparison base without advancing the buffer
+generation or clearing the undo history. A failed or unverified publication
+does not advance that base. Undo/redo creates a new generation and computes
+dirty state relative to the last verified save. UTF-16 editor positions
+must be nonnegative and must not split a scalar; replacement text must have
+an exact UTF-8 representation. No automatic text normalization is performed.
+
+The optional `frontmatter: 'envelope'` profile recognizes only exact
+column-zero `---` delimiters and excludes the header from fence mapping.
+This is not YAML interpretation or OKF conformance. The default profile
+does not infer the meaning of an ambiguous initial delimiter. Unsupported
+fences, metadata and incomplete documents remain editable as raw source.
+
+The fence consumer checks structure, not language/role authority.
+The info string alone never authorizes specialized editing or execution.
+The caller must separately resolve the selected plugin implementation,
+role, model and dependencies through TEI's existing contracts. The test-only
+typed adapter in F12 is not that resolver. A patch in a working buffer is
+not a formal change to TEI's authoritative model; the TEI Review/Accept and
+rebuild path remains with [TEI #4583](https://github.com/hat47x/tei-platform/issues/4583).
+No GUI, IME integration, multi-document transaction, durable history,
+external-writer fence, or plugin execution is established by these APIs.
+
+Verification: `npm ci --ignore-scripts`, `npm test`; D02a–c, D15a–b,
+D21–31 and F01–12 cover the corresponding local operations and refusals.
+See [PR #53](https://github.com/hat47x/sho-composer/pull/53) for commit-specific
+CI evidence and the limits of this candidate. Earlier green runs do not
+qualify a later HEAD.
+
 ### Continuing the work
 
 The ordered execution tickets for the remaining G2-W2 items (Root/Grant
