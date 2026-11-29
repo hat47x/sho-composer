@@ -142,6 +142,101 @@ function inspectRaw(raw, { requestedPath = null, maxBytes = MAX_SOURCE_BYTES } =
   };
 }
 
+// Exact raw line ranges, independent of markdown-it's newline normalization.
+// Exclude only the initial UTF-8 BOM from the first line's content.
+function rawLines(raw) {
+  const lines = [];
+  let start = raw.length >= 3 && raw[0] === 0xef &&
+    raw[1] === 0xbb && raw[2] === 0xbf ? 3 : 0;
+  for (let i = start; i < raw.length; i++) {
+    if (raw[i] !== 0x0a && raw[i] !== 0x0d) continue;
+    const textEnd = i;
+    if (raw[i] === 0x0d && raw[i + 1] === 0x0a) i++;
+    lines.push({ start, textEnd, end: i + 1 });
+    start = i + 1;
+  }
+  if (start < raw.length) lines.push({ start, textEnd: raw.length, end: raw.length });
+  return lines;
+}
+
+// Read-only fence discovery, NOT a TEI syntax/Role resolver.
+// Use CommonMark block tokens (not a second fence parser). HTML block parsing
+// is enabled solely to avoid mistaking fences in HTML/comments for Markdown;
+// HTML is never rendered here. Nested/indented fences remain source-only in
+// this first cut because the body may require a non-contiguous source mapping.
+function inspectFences(raw, { maxBytes = MAX_SOURCE_BYTES } = {}) {
+  if (!Buffer.isBuffer(raw)) throw new ReaderError('invalid-input', 'Expected raw Markdown Buffer');
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) {
+    throw new ReaderError('invalid-limit', 'maxBytes must be a positive safe integer');
+  }
+  if (raw.length > maxBytes) throw new ReaderError('input-too-large', 'Markdown exceeds byte limit');
+  if (parserVersion !== PINNED_PARSER_VERSION) {
+    throw new ReaderError('parser-version-mismatch', 'Expected markdown-it ' + PINNED_PARSER_VERSION);
+  }
+  const source = decodeStrict(raw);
+  const lines = rawLines(raw);
+  const lineText = line => raw.subarray(line.start, line.textEnd).toString('utf8');
+  const result = {
+    sourceSha256: crypto.createHash('sha256').update(raw).digest('hex'),
+    parser: { package: 'markdown-it', exactVersion: parserVersion, preset: 'commonmark',
+      htmlBlockParsing: true, htmlRendering: false },
+    status: 'indexed',
+    fences: [],
+    coverage: {
+      nestedSourceMapping: false,
+      frontmatterInterpretation: false,
+      semanticRoleResolved: false,
+      pluginInvoked: false,
+      sourceWriterInvoked: false
+    }
+  };
+  // A possible YAML/OKF header needs a format-specific boundary. Do not
+  // silently treat header contents as ordinary editable Markdown.
+  if (lines.length && /^---[ \t]*$/.test(lineText(lines[0]))) {
+    return { ...result, status: 'frontmatter-boundary-unsupported' };
+  }
+  let tokens;
+  try {
+    tokens = new MarkdownIt('commonmark', {
+      html: true, linkify: false, typographer: false
+    }).parse(source, {});
+  } catch (e) {
+    throw new ReaderError('parse-failed', String(e && e.message || e));
+  }
+  for (const token of tokens) {
+    if (token.type !== 'fence') continue;
+    const [start, end] = token.map || [];
+    const entry = {
+      ordinal: result.fences.length + 1,
+      info: token.info.trim(),
+      startLine: start + 1,
+      endLine: end,
+      status: 'source-only',
+      reason: 'unsupported-source-mapping',
+      blockSpan: null,
+      bodySpan: null
+    };
+    result.fences.push(entry);
+    if (token.level !== 0 || !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(end) || start < 0 || end <= start || end > lines.length) continue;
+    const opening = lines[start];
+    const last = lines[end - 1];
+    const opener = /^(\x60{3,}|~{3,})(.*)$/.exec(lineText(opening));
+    if (!opener || opener[1] !== token.markup || opener[2] !== token.info) continue;
+    const closing = /^ {0,3}(\x60{3,}|~{3,})[ \t]*$/.exec(lineText(last));
+    if (end <= start + 1 || !closing || closing[1][0] !== opener[1][0] ||
+        closing[1].length < opener[1].length) {
+      entry.reason = 'unclosed-fence';
+      continue;
+    }
+    entry.status = 'mapped';
+    entry.reason = null;
+    entry.blockSpan = { startByte: opening.start, endByte: last.end };
+    entry.bodySpan = { startByte: opening.end, endByte: last.start };
+  }
+  return result;
+}
+
 module.exports = {
-  inspectRaw, ReaderError, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES, GRAMMAR_SCOPE
+  inspectRaw, inspectFences, ReaderError, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES, GRAMMAR_SCOPE
 };
