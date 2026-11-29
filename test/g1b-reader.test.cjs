@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const {
-  inspectRaw, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES
+  inspectRaw, inspectFences, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES
 } = require('../src/g1b-reader.cjs');
 
 const fixtureDir = path.resolve(__dirname, '../plan/research/fixtures');
@@ -17,6 +17,106 @@ const expected = JSON.parse(fs.readFileSync(
   path.join(fixtureDir, 'RI-L0-01.expected.json'), 'utf8'
 ));
 const utf8 = str => Buffer.from(str, 'utf8');
+
+test('F01 fence spans are raw bytes, not normalized parser content', () => {
+  const pre = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), utf8('# 検査🐻\r\n\r\n')]);
+  const example = utf8('````markdown\r\n```tei-table\r\n| no |\r\n```\r\n````\r\n\r\n');
+  const opening = utf8('```tei-table\r\n');
+  const body = utf8('| 項目 | no |\r| 次 | yes |\n');
+  const closing = utf8('```\r\n');
+  const tail = utf8('\n~~~unknown\n保留\n');
+  const raw = Buffer.concat([pre, example, opening, body, closing, tail]);
+  const report = inspectFences(raw);
+  assert.equal(report.sourceSha256, crypto.createHash('sha256').update(raw).digest('hex'));
+  assert.deepEqual(report.fences.map(f => [f.info, f.status]), [
+    ['markdown', 'mapped'], ['tei-table', 'mapped'], ['unknown', 'source-only']
+  ]);
+  const active = report.fences[1];
+  const start = pre.length + example.length;
+  assert.deepEqual(active.blockSpan, { startByte: start,
+    endByte: start + opening.length + body.length + closing.length });
+  assert.deepEqual(active.bodySpan, { startByte: start + opening.length,
+    endByte: start + opening.length + body.length });
+  assert.deepEqual(raw.subarray(active.bodySpan.startByte, active.bodySpan.endByte), body);
+  assert.equal(report.fences[2].reason, 'unclosed-fence');
+  assert.equal(report.fences[2].bodySpan, null);
+  assert.equal(report.coverage.semanticRoleResolved, false);
+  assert.equal(report.coverage.pluginInvoked, false);
+  assert.equal(report.coverage.sourceWriterInvoked, false);
+});
+
+test('F02 HTML comments and literal code do not create specialized fence candidates', () => {
+  const raw = utf8('<!--\n```tei-table\n| hidden |\n```\n-->\n\n' +
+    '    ```tei-table\n    literal\n    ```\n\n' +
+    '> ```tei-table\n> nested\n> ```\n\n' +
+    '  ~~~tei-table\n  indented\n  ~~~\n\n' +
+    '~~~tei-table\n~~~');
+  const report = inspectFences(raw);
+  assert.deepEqual(report.fences.map(f => f.status), ['source-only', 'source-only', 'mapped']);
+  assert.equal(report.fences[0].bodySpan, null);
+  assert.equal(report.fences[1].bodySpan, null);
+  const last = report.fences[2];
+  assert.equal(last.bodySpan.startByte, last.bodySpan.endByte);
+  assert.equal(last.blockSpan.endByte, raw.length);
+});
+
+test('F03 first-line BOM is not included in a block and longer closing markers work', () => {
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  const raw = Buffer.concat([bom, utf8('~~~ sql option\rselect 1\r~~~~')]);
+  const [f] = inspectFences(raw).fences;
+  assert.equal(f.status, 'mapped');
+  assert.equal(f.info, 'sql option');
+  assert.equal(f.blockSpan.startByte, 3);
+  assert.equal(f.blockSpan.endByte, raw.length);
+  assert.deepEqual(raw.subarray(f.bodySpan.startByte, f.bodySpan.endByte), utf8('select 1\r'));
+});
+
+test('F04 unclosed fences and unsupported possible frontmatter stay outside mapped spans', () => {
+  const open = inspectFences(utf8('````tei-table\n```\n'));
+  assert.equal(open.fences.length, 1);
+  assert.equal(open.fences[0].status, 'source-only');
+  assert.equal(open.fences[0].bodySpan, null);
+  const fm = inspectFences(utf8('---\ntype: example\n---\n\n```tei-table\nx\n```'));
+  assert.equal(fm.status, 'frontmatter-boundary-unsupported');
+  assert.deepEqual(fm.fences, []);
+  assert.throws(() => inspectFences(Buffer.from([0xff])), { code: 'invalid-utf8' });
+  assert.throws(() => inspectFences(Buffer.alloc(9), { maxBytes: 8 }), { code: 'input-too-large' });
+});
+
+test('F05 a mapped body range is consumed by the existing captured edit session', t => {
+  const { openDocument } = require('../src/g2-document.cjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-fence-edit-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const doc = path.join(tmp, 'note.md');
+  const prefix = utf8('```markdown\r\n| no |\r\n```\r\n\r\n```tei-table\r\n');
+  const body = utf8('| no |\r\n');
+  const suffix = utf8('```\r\n\r\n```unknown\nunfinished');
+  const raw = Buffer.concat([prefix, body, suffix]);
+  const expected = Buffer.concat([prefix, utf8('| yes |\r\n'), suffix]);
+  fs.writeFileSync(doc, raw);
+  const session = openDocument({ path: doc });
+  const captured = session.captureEditBuffer();
+  const report = inspectFences(captured.bytes);
+  assert.equal(report.sourceSha256, captured.basis.bufferSha256);
+  const selected = report.fences[1];
+  assert.equal(selected.info, 'tei-table');
+  assert.equal(selected.status, 'mapped');
+  assert.deepEqual(selected.bodySpan, { startByte: prefix.length, endByte: prefix.length + body.length });
+  // The test supplies the relative cell offset; this is NOT a semantic DSL parser.
+  const startByte = selected.bodySpan.startByte + 2;
+  session.applyCapturedEdit({ basis: captured.basis, startByte, endByte: startByte + 2,
+    expectedBytes: utf8('no'), bytes: utf8('yes') });
+  assert.deepEqual(session.getBytes(), expected);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  session.undo();
+  assert.deepEqual(session.getBytes(), raw);
+  assert.equal(session.checkEditBufferBasis(captured.basis), 'stale');
+  session.redo();
+  assert.deepEqual(session.getBytes(), expected);
+  assert.equal(session.save().status, 'saved');
+  assert.deepEqual(fs.readFileSync(doc), expected);
+  session.close();
+});
 
 test('PS-S01 actual Parser import matches declared exact version', () => {
   assert.equal(require('markdown-it/package.json').version, PINNED_PARSER_VERSION);
