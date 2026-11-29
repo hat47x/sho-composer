@@ -118,6 +118,73 @@ test('F05 a mapped body range is consumed by the existing captured edit session'
   session.close();
 });
 
+test('F06 explicitly selected metadata envelope isolates header and preserves original bytes', t => {
+  const { openDocument } = require('../src/g2-document.cjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-fence-header-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const doc = path.join(tmp, 'concept.tei.md');
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  const header = utf8('---\r\ntype: example\r\nunknown: |\r\n  ```tei-table\r\n  | no |\r\n  ```\r\n---\r\n');
+  const opening = utf8('```tei-table\r\n');
+  const body = utf8('| no |\r\n');
+  const closing = utf8('```\r\n');
+  const raw = Buffer.concat([bom, header, opening, body, closing]);
+  const expected = Buffer.concat([bom, header, opening, utf8('| yes |\r\n'), closing]);
+  fs.writeFileSync(doc, raw);
+  const session = openDocument({ path: doc });
+  const captured = session.captureEditBuffer();
+  const unspecified = inspectFences(captured.bytes);
+  assert.equal(unspecified.status, 'frontmatter-boundary-unsupported');
+  assert.equal(unspecified.frontmatter.status, 'ambiguous');
+  const report = inspectFences(captured.bytes, { frontmatter: 'envelope' });
+  assert.equal(report.status, 'indexed');
+  assert.equal(report.sourceSha256, captured.basis.bufferSha256);
+  assert.deepEqual(report.frontmatter, { profile: 'envelope', status: 'envelope-located',
+    span: { startByte: bom.length, endByte: bom.length + header.length } });
+  assert.equal(report.coverage.frontmatterInterpretation, false);
+  assert.equal(report.coverage.semanticRoleResolved, false);
+  assert.equal(report.fences.length, 1);
+  const selected = report.fences[0];
+  assert.equal(selected.startLine, 8);
+  assert.equal(selected.endLine, 10);
+  const bodyStart = bom.length + header.length + opening.length;
+  assert.deepEqual(selected.bodySpan, { startByte: bodyStart, endByte: bodyStart + body.length });
+  session.applyCapturedEdit({ basis: captured.basis, startByte: bodyStart + 2,
+    endByte: bodyStart + 4, expectedBytes: utf8('no'), bytes: utf8('yes') });
+  assert.deepEqual(session.getBytes(), expected);
+  assert.equal(session.save().status, 'saved');
+  assert.deepEqual(fs.readFileSync(doc), expected);
+  session.close();
+});
+
+test('F07 explicit envelope never guesses a missing or unsupported boundary', () => {
+  for (const raw of ['# ordinary\n```sql\nselect 1\n```',
+    '--- \nkey: value\n---\n```sql\nselect 1\n```',
+    '---\nkey: value\n```sql\nselect 1\n```']) {
+    const r = inspectFences(utf8(raw), { frontmatter: 'envelope' });
+    assert.equal(r.status, 'frontmatter-boundary-unsupported');
+    assert.deepEqual(r.fences, []);
+    assert.equal(r.frontmatter.span, null);
+  }
+  assert.equal(inspectFences(utf8('---\nkey: value\n'), { frontmatter: 'envelope' }).frontmatter.status, 'unclosed');
+  assert.throws(() => inspectFences(utf8('plain'), { frontmatter: 'auto' }), { code: 'invalid-frontmatter-profile' });
+});
+
+test('F08 envelope location is not YAML validity or OKF conformance', () => {
+  const raw = utf8('---\rnot-valid-yaml: [\r---\r~~~sql\rselect 1\r~~~');
+  const r = inspectFences(raw, { frontmatter: 'envelope' });
+  assert.equal(r.frontmatter.status, 'envelope-located');
+  assert.equal(r.coverage.frontmatterInterpretation, false);
+  assert.equal(r.coverage.semanticRoleResolved, false);
+  assert.equal(r.fences.length, 1);
+  assert.equal(r.fences[0].status, 'mapped');
+  assert.equal(r.fences[0].startLine, 4);
+  assert.equal(r.fences[0].blockSpan.endByte, raw.length);
+  const empty = inspectFences(utf8('---\n---'), { frontmatter: 'envelope' });
+  assert.equal(empty.frontmatter.status, 'envelope-located');
+  assert.deepEqual(empty.fences, []);
+});
+
 test('PS-S01 actual Parser import matches declared exact version', () => {
   assert.equal(require('markdown-it/package.json').version, PINNED_PARSER_VERSION);
   assert.equal(PINNED_PARSER_VERSION, '14.3.3');
