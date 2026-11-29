@@ -218,6 +218,33 @@ TEI [#6201](https://github.com/hat47x/tei-platform/pull/6201) はマージ済み
 
 ローカルGitHub cloneはDNS解決不可、PR #54の従来CIは8件失敗。EV05〜EV07の実DocumentSession連携は未再検証のまま。今回の回帰追加は既存純粋関数を使う試験だけで、Adapterや製品コードは変更していない。
 
+#### C-02c 原文位置の受渡し：実装照合と不足契約（2026-11-30）
+
+TEI main の実装を確認した結果、T01〜T04の不足箇所は、Reader内部でのセル位置の解決ではなく、**解決されたセル位置を、SHOから利用できる読み取り専用の契約として受け渡す経路**にある。
+
+| 既存実装 | 確認できたこと | そのまま編集に利用できない理由 |
+| --- | --- | --- |
+| [Workbench Source Locations](https://github.com/hat47x/tei-platform/blob/main/reference/tei-studio-workbench/source-locations.ts)（431c11ef） | Subject、Role、相対パス、start/end.byteOffset、artifactFingerprint、Catalogとの照合。 | 属性定義の観測範囲であって、requiredセルの範囲とは限らない。Indexの網羅性、原byte、書込資格は未確認。 |
+| [requiredMarkdownCell](https://github.com/hat47x/tei-platform/blob/main/tools/reference-shared-acceptance/set_attribute_required.go)（76f39396） | 既存ScanTEIMarkdownDocument/ParseDataTableでData ID・属性ID・required列を解決し、1件のAnchorと原byteを照合。 | Referenceのpackage main内部に留まる。replaceAttributeRequiredCellはAnchorを使うが戻り値は変更後byte列と旧テキスト。 |
+| [SourceEdit](https://github.com/hat47x/tei-platform/blob/main/tools/reference-shared-acceptance/edit.go)（b9c85d71）と[Preview](https://github.com/hat47x/tei-platform/blob/main/tools/reference-shared-acceptance/pipeline.go)（6027133c） | path、layer、before/afterFingerprint、inserted/removedText、候補・Model Revision、意味差分・影響。 | JSONに局所byte範囲がない。before/after byte列は内部フィールド。複数操作はファイル単位に集約され、テキストだけから各操作の位置を復元できない。 |
+
+**接続案（新しい公開仕様ではなく、#4583担当との合意・実装確認が必要）**：既存の一セル解決器をTEIの正規Go Operationから読取り専用で利用し、意味IDと操作、選択されたSourceの所在・版、開始/終了byte位置（半開区間）、照合済み旧byte・変更候補、変更前後の指紋を同一Attemptとして取り出せるようにする。既存Previewの互換性を保つ。複数操作の場合は各範囲の基準版・適用順序が必要になるため、最初の接続は一操作・一ファイル・一セルに限る。Indexで観測された属性の範囲や行番号をセルの範囲へ読み替えない。SHOは受け取った位置を既存DocumentSessionとG2-Pで検査するだけとし、同じMarkdown Readerを再実装しない。Reference CLIの製品Hostへの常設、別Writer、独自Registryは採用しない。
+
+**独立受入条件（次の試行、未実行）**：
+
+| ID | 入力／変化 | 期待 |
+| --- | --- | --- |
+| TS01 | 既存隔離Workspace、一セルの型付きOperation | TEIが解決した唯一のセル範囲と旧byteを照合し、SHO局所候補の変更後指紋がTEI Previewと一致。 |
+| TS02 | 同じ行が説明例や別Dataにも存在 | 意味IDとRoleの違いにより対象だけを選ぶ。単純な文字列検索や、前後指紋の一致を理由に選択位置を推測しない。 |
+| TS03 | Indexの属性定義範囲のみ、またはPreviewにbyte範囲なし | 表示と型付き候補作成までは可能。局所反映はunsupported。 |
+| TS04 | Sourceの移動、旧Model Revision、旧Inspector、編集中のA→B→A | #6201等のTEI現在性とSHOの編集世代を別に照合し、旧候補を拒否。 |
+| TS05 | 表示言語・行順・ラベルのみ変更 | 同じ意味ID・操作で候補を作る。原文・Undo履歴・保存値を変えない。 |
+| TS06 | Preview不成立・依存Operator変更・Relationの解決失敗 | 診断を表示するが編集候補を正式保存・業務更新へ昇格させない。 |
+
+直近の別レーンでは #1551 の意味型・Codec・OperationからUIを導く設計、#2619 のRelation→標準Query→SmartDBとSQL別名の不整合検出、LANSA設計様式PR #237 と統合管理PR #238 の型・実現方式・独立期待結果の対応を確認した。SHOは意味型に沿った値の入力と表示を担うが、SQL生成やRule評価の正しさを別に実装しない。標準Query・Native SQL・個別コードそれぞれの診断と原文位置はTEIの契約から受け取る。業務データの型付きActionと設計Sourceの変更候補は別経路とする。
+
+SHO PR #54の直前HEAD 18872147では8ワークフローとも失敗のまま。今回の調査はコード・契約の静的照合であり、実Reader、実Host、EV05〜EV07、TS01〜TS06の実行結果は得ていない。TEI側の変更は同担当へ委ねる。CI未解決のためSHOのAdapter変更は増やさず、上記不足契約を明示して検証を進める。
+
 ### C-03 執筆Benchmark（基線）
 
 - **目的**：冷起動/復帰、キー入力→表示p50/p95、IME破損・Undo逸脱、スクロール、メモリ/CPU、オフライン、参照クリック後遅延、保存後原byte、二製品文書同等性を**同一マシン・固定テキスト・固定Plugin構成**で測る。目標閾値は基線後にOwner決定（未測定のms値を性能証拠にしない）。
