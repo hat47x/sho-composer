@@ -42,12 +42,43 @@ async function run() {
     assert.deepEqual(session.getBytes(), raw);
     session.redo();
     assert.deepEqual(session.getBytes(), expected);
-    // The host editor is not the writer in this probe. No implicit save,
-    // format-on-save, or dirty-buffer conflict is asserted to be solved.
+    // The test author explicitly accepts the independently expected change.
+    // Close the clean VS Code view before the existing SHO writer publishes.
+    // This does NOT claim a native VS Code edit/save or a human approval.
     assert.equal(doc.isDirty, false);
-    console.log(JSON.stringify({ probe: 'SHO-E0-V-selection', vscode: vscode.version,
-      editorApiObserved: true, bufferOnly: true, diskUnchanged: true,
-      editorSaveOrReopenVerified: false }));
+    assert.deepEqual(fs.readFileSync(filename), raw);
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    const deadline = Date.now() + 10000;
+    while (!doc.isClosed && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(doc.isClosed, true, 'Require actual close before explicit SHO save');
+    const receipt = session.save();
+    assert.equal(receipt.status, 'saved');
+    assert.deepEqual(fs.readFileSync(filename), expected);
+    assert.equal(session.isDirty(), false);
+    session.close();
+    session = undefined;
+
+    // An independent SHO read and a real newly opened VS Code document must
+    // agree with the literal expected fixture, not with a generated receipt.
+    session = openDocument({ path: filename, authorizedRoot: root, requireAuthorizedRoot: true });
+    assert.deepEqual(session.getBytes(), expected);
+    const reopened = await vscode.workspace.openTextDocument(vscode.Uri.file(filename));
+    assert.notEqual(reopened, doc);
+    await vscode.window.showTextDocument(reopened, { preview: false });
+    assert.equal(reopened.isDirty, false);
+    assert.equal(reopened.getText(), '🐻 no yes\r\n末尾');
+    const evidence = { probe: 'SHO-E0-V-selection-save-reopen', vscode: vscode.version,
+      editorApiObserved: true, selectionChangedRefused: true,
+      diskUnchangedBeforeExplicitSave: true, writer: 'SHO DocumentSession',
+      explicitSaveVerified: true, independentReadVerified: true,
+      editorReopenVerified: true, nativeEditorSaveVerified: false,
+      humanApprovalVerified: false, imeVerified: false };
+    if (process.env.SHO_E0_RECEIPT_PATH) {
+      fs.writeFileSync(process.env.SHO_E0_RECEIPT_PATH, JSON.stringify(evidence) + '\n', { flag: 'wx' });
+    }
+    console.log(JSON.stringify(evidence));
   } finally {
     if (session) session.close();
     await vscode.commands.executeCommand('workbench.action.closeAllEditors');
