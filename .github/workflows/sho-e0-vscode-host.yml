@@ -15,6 +15,10 @@ jobs:
     timeout-minutes: 15
     env:
       VSCODE_VERSION: '1.144.0'
+      # Observed in Actions run 46257016676; a reproducibility pin,
+      # not an independently authenticated publisher checksum.
+      VSCODE_ARCHIVE_SHA256: '17b72a7e6f40a5b5dce9850f10eea13ce734a63052b67fa021cc01e715ad4cf1'
+      VSCODE_INSTALL_DIR: '/opt/sho-vscode-e0'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,14 +34,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/sho-vscode"
           curl --fail --location --retry 2 --max-time 180 \
             "https://update.code.visualstudio.com/$VSCODE_VERSION/linux-x64/stable" \
             -o "$RUNNER_TEMP/sho-vscode.tar.gz"
-          sha256sum "$RUNNER_TEMP/sho-vscode.tar.gz"
-          tar -xzf "$RUNNER_TEMP/sho-vscode.tar.gz" -C "$RUNNER_TEMP/sho-vscode" --strip-components=1
+          printf '%s  %s\n' "$VSCODE_ARCHIVE_SHA256" "$RUNNER_TEMP/sho-vscode.tar.gz" | sha256sum --check --strict
+          # Install only the pinned archive into a new root-owned directory
+          # on the disposable hosted runner. Keep the Electron sandbox on.
+          sudo mkdir -m 0755 "$VSCODE_INSTALL_DIR"
+          sudo tar --no-same-owner --no-same-permissions -xzf "$RUNNER_TEMP/sho-vscode.tar.gz" \
+            -C "$VSCODE_INSTALL_DIR" --strip-components=1
+          sudo chmod -R go-w "$VSCODE_INSTALL_DIR"
+          test -f "$VSCODE_INSTALL_DIR/chrome-sandbox"
+          test ! -L "$VSCODE_INSTALL_DIR/chrome-sandbox"
+          sudo chown root:root "$VSCODE_INSTALL_DIR/chrome-sandbox"
+          sudo chmod 4755 "$VSCODE_INSTALL_DIR/chrome-sandbox"
+          test "$(stat -c '%u:%g:%a' "$VSCODE_INSTALL_DIR/chrome-sandbox")" = '0:0:4755'
           command -v xvfb-run
-          test -x "$RUNNER_TEMP/sho-vscode/code"
+          test -x "$VSCODE_INSTALL_DIR/code"
       - name: Launch isolated real Extension Host and require a fresh receipt
         shell: bash
         run: |
@@ -50,7 +63,7 @@ jobs:
           EOF
           export SHO_E0_RECEIPT_PATH="$profile/evidence.json"
           export VSCODE_TEST_VERSION="$VSCODE_VERSION"
-          timeout 180s xvfb-run -a "$RUNNER_TEMP/sho-vscode/code" \
+          timeout 180s xvfb-run -a "$VSCODE_INSTALL_DIR/code" \
             --user-data-dir "$profile/user" --extensions-dir "$profile/extensions" \
             --disable-extensions --skip-welcome --skip-release-notes --disable-gpu \
             --extensionDevelopmentPath="$probe" --extensionTestsPath="$probe/vscode-test.cjs"
