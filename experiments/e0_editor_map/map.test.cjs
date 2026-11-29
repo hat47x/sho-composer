@@ -174,7 +174,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { openDocument } = require('../../src/g2-document.cjs');
-const { captureEditorSelection, applyEditorSelection, checkEditorDocumentBasis } = require('./vscode-adapter.cjs');
+const { captureEditorSelection, applyEditorSelection, captureEditorDocumentBasis, checkEditorDocumentBasis } = require('./vscode-adapter.cjs');
 function editorFixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-editor-bridge-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -273,4 +273,56 @@ test('EV04 document diagnostics are independent of selection but expire on a new
   f.session.close();
   assert.equal(checkEditorDocumentBasis(f.editor, f.session, current), 'closed');
   assert.deepEqual(fs.readFileSync(f.filename), f.raw);
+});
+
+test('EV05 document-wide capture does not depend on editor selection and requires exact full text', t => {
+  const f = editorFixture(t);
+  // A document diagnostic must not read the selection at all.
+  Object.defineProperty(f.editor, 'selection', { get() { throw Error('selection read'); } });
+  Object.defineProperty(f.editor, 'selections', { get() { throw Error('selections read'); } });
+  const capture = () => captureEditorDocumentBasis(f.editor, f.session, { bomView: 'strip-one' });
+  const observed = capture();
+  assert.equal(Object.isFrozen(observed), true);
+  assert.equal(Object.hasOwn(observed, 'mapped'), false);
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, observed), 'current');
+  const oldGetText = f.doc.getText;
+  f.doc.getText = () => '🐻 no no\n末尾';
+  assert.throws(capture, { code: 'editor-source-diverged' });
+  f.doc.getText = oldGetText;
+  f.doc.isDirty = true;
+  assert.throws(capture, { code: 'editor-not-clean' });
+  f.doc.isDirty = false;
+  f.doc.version++;
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, observed), 'stale');
+  const next = capture();
+  f.session.spliceBytes({ startByte: 11, endByte: 13, bytes: utf8('yes'), expectedBytes: utf8('no') });
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, next), 'dirty');
+  f.session.undo();
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, next), 'stale');
+  assert.deepEqual(f.session.getBytes(), f.raw);
+  assert.deepEqual(fs.readFileSync(f.filename), f.raw);
+  f.session.close();
+});
+
+test('EV06 document or selection changes during capture cannot produce a current basis', t => {
+  const f = editorFixture(t);
+  const original = f.doc.getText;
+  f.doc.getText = range => {
+    f.editor.document = { ...f.doc };
+    return original(range);
+  };
+  assert.throws(() => captureEditorDocumentBasis(f.editor, f.session, { bomView: 'strip-one' }),
+    { code: 'stale-editor-selection' });
+  f.editor.document = f.doc;
+  f.doc.getText = range => {
+    const other = { start: { line: 0, character: 3 }, end: { line: 0, character: 5 } };
+    f.editor.selection = other;
+    f.editor.selections = [other];
+    return original(range);
+  };
+  assert.throws(() => captureEditorSelection(f.editor, f.session, { bomView: 'strip-one' }),
+    { code: 'stale-editor-selection' });
+  assert.equal(f.session.bufferGeneration, 0);
+  assert.deepEqual(fs.readFileSync(f.filename), f.raw);
+  f.session.close();
 });
