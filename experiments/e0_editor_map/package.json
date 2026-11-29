@@ -1,0 +1,12 @@
+{
+  "name": "sho-e0-vscode-probe",
+  "displayName": "SHO E0 VS Code probe",
+  "version": "0.0.1",
+  "publisher": "sho-local-probe",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./vscode-test.cjs",
+  "activationEvents": []
+}
