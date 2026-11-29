@@ -210,6 +210,14 @@ T01〜T05の最初の試行は読み取りとローカル候補に限定し、TE
 
 **実行停止線**：PR #54の f34077f5 はCI 8件失敗、実HostとE0-MAPの3ジョブログ取得は404。直近の正常HEAD a227cf95 以降の文書のみの差分でも全体失敗が起きており、原因は未確定。CIまたは独立環境で既存EV05〜EV07の回帰を確認するまでは、新規のAdapter実装を積み重ねず、この接続試験の準備と検証環境の復旧を優先する。
 
+**2026-11-30 検証用Workspaceの特定と局所回帰（ET01〜ET05）**：TEIの [.github/workflows/tei-studio-stage-reader-bundle-ci.yml](https://github.com/hat47x/tei-platform/blob/main/.github/workflows/tei-studio-stage-reader-bundle-ci.yml)（blob b7e5e7af）と [stage-required-source-accept.test.mjs](https://github.com/hat47x/tei-platform/blob/main/reference/studio-authoring/stage-required-source-accept.test.mjs)（blob b8757a48）に、隔離WorkspaceのmanifestとSourceを生成する実手順がある。manifestは `workspace: studio_reader`、`formatVersion: 1`、`sources: [semantic]`、`languages: [tei.authoring/v1]`。Sourceは `<!-- tei: data InspectionResponse in studio -->` と attribute/type/required/display の表。これは実Referenceの構文であり、独自の仮Fenceではない。
+
+SHOの既存mapper・patch planner（blob a890916a / ce77c823）を取得してローカル転記後にGit blob SHA一致を確認し、Node v22.16.0で追加の5試験のみを実行して5/5成功。ET01は元のLF Source、ET02はBOM/CRLF・日本語・同一行の説明例を前置した変種、ET03は正確な位置だけでは説明例と定義を識別できないことを明示、ET04は改行正規化拒否、ET05は旧digest拒否。ET02の変種をTEI Readerが受理するかは未検証。実装の位置変換・変更計画のみで、Source保存も実Readerも実Hostも実行していない。ET03は負例を拒否したという意味ではなく、誤った位置を渡せば例にも変更計画を作れるという限界を観測した試験である。
+
+TEI [#6201](https://github.com/hat47x/tei-platform/pull/6201) はマージ済み。選択Inspectorの条件付き再InspectはSnapshotInspectionService等の資格を要求し、旧投影を現在Sourceの確認に流用しない。T01/T03では実Readerの意味ID・Source Index・現在性を利用する。型付き操作、原byteの一意範囲、書込みGrant、正式受理は別の条件。TEI側のSource位置情報が行のみの場合はbyte範囲を推測しない。
+
+ローカルGitHub cloneはDNS解決不可、PR #54の従来CIは8件失敗。EV05〜EV07の実DocumentSession連携は未再検証のまま。今回の回帰追加は既存純粋関数を使う試験だけで、Adapterや製品コードは変更していない。
+
 ### C-03 執筆Benchmark（基線）
 
 - **目的**：冷起動/復帰、キー入力→表示p50/p95、IME破損・Undo逸脱、スクロール、メモリ/CPU、オフライン、参照クリック後遅延、保存後原byte、二製品文書同等性を**同一マシン・固定テキスト・固定Plugin構成**で測る。目標閾値は基線後にOwner決定（未測定のms値を性能証拠にしない）。
