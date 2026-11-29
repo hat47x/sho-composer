@@ -6,6 +6,7 @@
   "type": "commonjs",
   "scripts": {
     "test": "node --test test/g1b-reader.test.cjs test/g2-document.test.cjs test/g2-references.test.cjs test/g2-edit-cli.test.cjs test/sui-selection.test.cjs test/sui-candidate.test.cjs test/sui-roundtrip.test.cjs test/handoff-envelope.test.cjs test/handoff-harness-switch-claims.test.cjs test/handoff-cross-product-claims.test.cjs test/g2-authorization.test.cjs test/g2-recovery.test.cjs test/g2-relocation.test.cjs test/g2-followup-cli.test.cjs test/g2-storage.test.cjs test/g2-durability.test.cjs",
+    "test:editor-offline": "node --test --test-name-pattern=\"^(E(?:0[1-9]|1[0-7]) |EV0[1-7] |ET0[1-7] )\" experiments/e0_editor_map/map.test.cjs",
     "test:reader": "node --test test/g1b-reader.test.cjs",
     "test:document": "node --test test/g2-document.test.cjs",
     "test:references": "node --test test/g2-references.test.cjs",
