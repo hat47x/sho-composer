@@ -3,7 +3,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { mapEditorSelection } = require('./map.cjs');
 const { sha256, planRawPatch } = require('../g2_byte_patch/plan.cjs');
-const { inspectRaw } = require('../../src/g1b-reader.cjs');
 const utf8 = s => Buffer.from(s, 'utf8');
 function request(raw, editorText, start, end, expectedSelectedText, other = {}) {
   return { sourceBytes: raw, sourceSha256: sha256(raw),
@@ -64,6 +63,21 @@ test('E05 repeated Markdown occurrence is chosen by exact Editor selection, not 
   assert.equal(x.startByte, 9);
   assert.equal(p.candidateBytes.toString(), '- [A](u) [B](v)\n');
   assert.equal(raw.toString(), text);
+});
+test('E05R Reader independently recognizes the two occurrences after the exact edit', () => {
+  // Require the third-party Reader only in this integration test. The
+  // explicitly named offline subset never needs npm dependencies; full CI
+  // still runs this test and fails if Reader or its dependency is absent.
+  const { inspectRaw } = require('../../src/g1b-reader.cjs');
+  const text = '- [A](u) [A](u)\n';
+  const raw = utf8(text);
+  const x = mapEditorSelection(request(raw, text,
+    { line: 0, character: 9 }, { line: 0, character: 15 }, '[A](u)'));
+  const p = planRawPatch({
+    sourceBytes: raw, baseSha256: x.sourceSha256,
+    startByte: x.startByte, endByte: x.endByte,
+    expectedBytes: x.expectedBytes, replacementBytes: utf8('[B](v)')
+  });
   assert.equal(inspectRaw(raw).linkOccurrenceCount, 2);
   assert.deepEqual(inspectRaw(p.candidateBytes).linkOccurrences.map(y => y.href),
     ['u', 'v']);
