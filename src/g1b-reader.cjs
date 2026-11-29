@@ -164,7 +164,7 @@ function rawLines(raw) {
 // is enabled solely to avoid mistaking fences in HTML/comments for Markdown;
 // HTML is never rendered here. Nested/indented fences remain source-only in
 // this first cut because the body may require a non-contiguous source mapping.
-function inspectFences(raw, { maxBytes = MAX_SOURCE_BYTES } = {}) {
+function inspectFences(raw, { maxBytes = MAX_SOURCE_BYTES, frontmatter = 'unspecified' } = {}) {
   if (!Buffer.isBuffer(raw)) throw new ReaderError('invalid-input', 'Expected raw Markdown Buffer');
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) {
     throw new ReaderError('invalid-limit', 'maxBytes must be a positive safe integer');
@@ -174,6 +174,9 @@ function inspectFences(raw, { maxBytes = MAX_SOURCE_BYTES } = {}) {
     throw new ReaderError('parser-version-mismatch', 'Expected markdown-it ' + PINNED_PARSER_VERSION);
   }
   const source = decodeStrict(raw);
+  if (!['unspecified', 'envelope'].includes(frontmatter)) {
+    throw new ReaderError('invalid-frontmatter-profile', 'Expected unspecified or envelope');
+  }
   const lines = rawLines(raw);
   const lineText = line => raw.subarray(line.start, line.textEnd).toString('utf8');
   const result = {
@@ -181,6 +184,7 @@ function inspectFences(raw, { maxBytes = MAX_SOURCE_BYTES } = {}) {
     parser: { package: 'markdown-it', exactVersion: parserVersion, preset: 'commonmark',
       htmlBlockParsing: true, htmlRendering: false },
     status: 'indexed',
+    frontmatter: { profile: frontmatter, status: 'not-observed', span: null },
     fences: [],
     coverage: {
       nestedSourceMapping: false,
@@ -190,22 +194,50 @@ function inspectFences(raw, { maxBytes = MAX_SOURCE_BYTES } = {}) {
       sourceWriterInvoked: false
     }
   };
-  // A possible YAML/OKF header needs a format-specific boundary. Do not
-  // silently treat header contents as ordinary editable Markdown.
-  if (lines.length && /^---[ \t]*$/.test(lineText(lines[0]))) {
+  // Only an explicitly selected document profile may interpret a leading
+  // delimiter as a metadata envelope. Locate its raw bounds, not YAML
+  // semantics or OKF conformance. Never parse metadata as editable fences.
+  let lineOffset = 0;
+  let markdown = source;
+  const possibleHeader = lines.length > 0 && /^---[ \t]*$/.test(lineText(lines[0]));
+  if (frontmatter === 'unspecified' && possibleHeader) {
+    result.frontmatter.status = 'ambiguous';
     return { ...result, status: 'frontmatter-boundary-unsupported' };
+  }
+  if (frontmatter === 'envelope') {
+    // Narrow supported form: exact delimiter lines at column zero.
+    if (!possibleHeader || lineText(lines[0]) !== '---') {
+      result.frontmatter.status = 'missing-or-unsupported-opening';
+      return { ...result, status: 'frontmatter-boundary-unsupported' };
+    }
+    const close = lines.findIndex((line, i) => i > 0 && lineText(line) === '---');
+    if (close < 0) {
+      result.frontmatter.status = 'unclosed';
+      return { ...result, status: 'frontmatter-boundary-unsupported' };
+    }
+    const bodyStart = lines[close].end;
+    result.frontmatter = {
+      profile: frontmatter, status: 'envelope-located',
+      span: { startByte: lines[0].start, endByte: bodyStart }
+    };
+    lineOffset = close + 1;
+    // Do not strip a U+FEFF inside the body as if it were the file BOM.
+    markdown = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+      .decode(raw.subarray(bodyStart));
   }
   let tokens;
   try {
     tokens = new MarkdownIt('commonmark', {
       html: true, linkify: false, typographer: false
-    }).parse(source, {});
+    }).parse(markdown, {});
   } catch (e) {
     throw new ReaderError('parse-failed', String(e && e.message || e));
   }
   for (const token of tokens) {
     if (token.type !== 'fence') continue;
-    const [start, end] = token.map || [];
+    const [relativeStart, relativeEnd] = token.map || [];
+    const start = relativeStart + lineOffset;
+    const end = relativeEnd + lineOffset;
     const entry = {
       ordinal: result.fences.length + 1,
       info: token.info.trim(),
