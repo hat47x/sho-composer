@@ -30,6 +30,9 @@ const {
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
 const TEMP_PREFIX = '.sho-tmp-';
 const TEMP_ATTEMPTS = 8;
+// Provisional local history budget; no persistence or GUI grouping yet.
+const MAX_HISTORY_EDITS = 128;
+const MAX_HISTORY_BYTES = 4 * 1024 * 1024;
 
 class DocumentError extends Error {
   constructor(code, message) {
@@ -221,6 +224,10 @@ class DocumentSession {
     this.bufferGeneration = 0;
     // Ephemeral session identity; never persisted or used as a write Grant.
     this._editSessionId = crypto.randomUUID();
+    this._undo = [];
+    this._redo = [];
+    this._historyBytes = 0;
+    this._historyTruncated = false;
     this.dirty = false;
     this.closed = false;
     // ---- last accepted save ---------------------------------------------
@@ -270,27 +277,100 @@ class DocumentSession {
     };
   }
 
+  // Read-only currency check shared by edit application and diagnostic consumers.
+  // A current buffer says nothing about plugin versions or external inputs.
+  checkEditBufferBasis(basis) {
+    if (this.closed) return 'closed';
+    if (!basis || typeof basis.sessionId !== 'string' ||
+        !Number.isSafeInteger(basis.bufferGeneration) ||
+        basis.bufferGeneration < 0 ||
+        typeof basis.bufferSha256 !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(basis.bufferSha256)) return 'invalid';
+    if (basis.sessionId !== this._editSessionId ||
+        basis.bufferGeneration !== this.bufferGeneration ||
+        basis.bufferSha256 !== sha256Hex(this._bytes)) return 'stale';
+    return 'current';
+  }
+
   // The caller must resolve the exact fragment from the captured snapshot.
   // Check and splice synchronously; no asynchronous callback may intervene.
   // This guard is for buffer currency, NOT plugin/Role qualification or save.
   applyCapturedEdit({ basis, startByte, endByte, bytes, expectedBytes } = {}) {
     this._assertOpen();
-    if (!basis || typeof basis.sessionId !== 'string' ||
-        !Number.isSafeInteger(basis.bufferGeneration) ||
-        basis.bufferGeneration < 0 ||
-        typeof basis.bufferSha256 !== 'string' ||
-        !/^[0-9a-f]{64}$/.test(basis.bufferSha256) ||
-        !Buffer.isBuffer(expectedBytes)) {
+    const currency = this.checkEditBufferBasis(basis);
+    if (currency === 'invalid' || !Buffer.isBuffer(expectedBytes)) {
       throw new DocumentError('invalid-edit-basis',
         'Expected a captured buffer basis and exact fragment bytes');
     }
-    if (basis.sessionId !== this._editSessionId ||
-        basis.bufferGeneration !== this.bufferGeneration ||
-        basis.bufferSha256 !== sha256Hex(this._bytes)) {
+    if (currency !== 'current') {
       throw new DocumentError('stale-edit-basis',
         'Edit was prepared against a different session or buffer generation');
     }
     return this.spliceBytes({ startByte, endByte, bytes, expectedBytes });
+  }
+
+  // One bounded history for all edit paths. A history entry owns only the
+  // changed fragment, not a second document snapshot. Undo/redo are edits:
+  // generation advances and dirty is recomputed against the saved base.
+  getEditHistoryState() {
+    this._assertOpen();
+    return {
+      undoCount: this._undo.length,
+      redoCount: this._redo.length,
+      retainedBytes: this._historyBytes,
+      maxEdits: MAX_HISTORY_EDITS,
+      maxBytes: MAX_HISTORY_BYTES,
+      truncated: this._historyTruncated
+    };
+  }
+
+  _recordHistory(startByte, before, after) {
+    if (before.equals(after)) return;
+    for (const entry of this._redo) this._historyBytes -= entry.cost;
+    this._redo = [];
+    const cost = before.length + after.length;
+    if (cost > MAX_HISTORY_BYTES) {
+      // Cannot skip this change and then undo an older, incompatible patch.
+      this._undo = [];
+      this._historyBytes = 0;
+      this._historyTruncated = true;
+      return;
+    }
+    while (this._undo.length >= MAX_HISTORY_EDITS ||
+           this._historyBytes + cost > MAX_HISTORY_BYTES) {
+      this._historyBytes -= this._undo.shift().cost;
+      this._historyTruncated = true;
+    }
+    this._undo.push({
+      startByte, before: Buffer.from(before), after: Buffer.from(after), cost
+    });
+    this._historyBytes += cost;
+  }
+
+  undo() {
+    this._assertOpen();
+    const entry = this._undo[this._undo.length - 1];
+    if (!entry) return null;
+    const result = this._spliceBytes({
+      startByte: entry.startByte, endByte: entry.startByte + entry.after.length,
+      bytes: entry.before, expectedBytes: entry.after
+    }, false);
+    this._undo.pop();
+    this._redo.push(entry);
+    return { ...result, historyAction: 'undo' };
+  }
+
+  redo() {
+    this._assertOpen();
+    const entry = this._redo[this._redo.length - 1];
+    if (!entry) return null;
+    const result = this._spliceBytes({
+      startByte: entry.startByte, endByte: entry.startByte + entry.before.length,
+      bytes: entry.after, expectedBytes: entry.before
+    }, false);
+    this._redo.pop();
+    this._undo.push(entry);
+    return { ...result, historyAction: 'redo' };
   }
 
   getBaseBytes() {
@@ -369,7 +449,11 @@ class DocumentSession {
   // UTF-8 scalar boundaries are only enforced when the document has an exact
   // UTF-8 text view. A document that is not strict UTF-8 can still be kept and
   // edited byte-exactly: an unparsable document must not become unsavable.
-  spliceBytes({ startByte, endByte, bytes, expectedBytes = null }) {
+  spliceBytes(edit) {
+    return this._spliceBytes(edit, true);
+  }
+
+  _spliceBytes({ startByte, endByte, bytes, expectedBytes = null }, recordHistory) {
     this._assertOpen();
     if (!Buffer.isBuffer(bytes)) {
       throw new DocumentError('invalid-input', 'Replacement must be a Buffer');
@@ -404,7 +488,9 @@ class DocumentSession {
       this._bytes.subarray(0, startByte), bytes, this._bytes.subarray(endByte)
     ], size);
     if (this.textMode === 'utf-8-exact') decodeStrict(candidate);
+    const before = this._bytes.subarray(startByte, endByte);
     this._applyCandidate(candidate);
+    if (recordHistory) this._recordHistory(startByte, before, bytes);
     return {
       kind: 'sho-g2-buffer-edit',
       effect: 'buffer-only',
@@ -1015,6 +1101,9 @@ class DocumentSession {
   close() {
     this._assertOpen();
     this.closed = true;
+    this._undo = [];
+    this._redo = [];
+    this._historyBytes = 0;
     return {
       kind: 'sho-g2-document-close',
       path: this.path,
