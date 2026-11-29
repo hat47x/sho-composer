@@ -174,7 +174,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { openDocument } = require('../../src/g2-document.cjs');
-const { captureEditorSelection, applyEditorSelection } = require('./vscode-adapter.cjs');
+const { captureEditorSelection, applyEditorSelection, checkEditorDocumentBasis } = require('./vscode-adapter.cjs');
 function editorFixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-editor-bridge-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -245,4 +245,32 @@ test('EV03 version or selection change invalidates an otherwise identical buffer
   assert.deepEqual(f.session.getBytes(), f.raw);
   assert.deepEqual(fs.readFileSync(f.filename), f.raw);
   f.session.close();
+});
+
+test('EV04 document diagnostics are independent of selection but expire on a newer editor version', async t => {
+  const f = editorFixture(t);
+  const observed = captureEditorSelection(f.editor, f.session, { bomView: 'strip-one' });
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, observed), 'current');
+  const selection = { start: { line: 0, character: 3 }, end: { line: 0, character: 5 } };
+  f.editor.selection = selection;
+  f.editor.selections = [selection];
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, observed), 'current');
+  assert.throws(() => applyEditorSelection(f.editor, f.session, observed, 'yes'),
+    { code: 'stale-editor-selection' });
+  let deliver;
+  const pending = new Promise(resolve => { deliver = resolve; });
+  const diagnosis = pending.then(() => checkEditorDocumentBasis(f.editor, f.session, observed));
+  f.doc.isDirty = true;
+  f.doc.version++;
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, observed), 'dirty');
+  f.doc.isDirty = false;
+  f.doc.version++; // the test host now represents an undo to the same bytes
+  deliver();
+  assert.equal(await diagnosis, 'stale');
+  const current = captureEditorSelection(f.editor, f.session, { bomView: 'strip-one' });
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, current), 'current');
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, null), 'invalid');
+  f.session.close();
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, current), 'closed');
+  assert.deepEqual(fs.readFileSync(f.filename), f.raw);
 });
