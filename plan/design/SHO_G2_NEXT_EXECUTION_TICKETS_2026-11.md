@@ -261,6 +261,24 @@ C-02cの不足契約を、TEI #4583で予定する既存Shared Acceptanceの共�
 
 **限定回帰の再検証**：GitHub上の `map.cjs`（a890916a710965792e08e8cd69f3f53e5a68d164）と `plan.cjs`（ce77c823d90f883ceafc15cc137608ec93084b16）を隔離ローカルディレクトリへ転記し、`git hash-object` で両blobの完全一致を確認。Node v22.16.0の `node --test` でET01〜ET07の抽出試験7/7 PASS、fail 0、skip 0。ET06は同じbyte列だけではSource所在を区別できないこと、ET07は説明例の同じ文字列を変更した計画と意図したセル変更の結果指紋が異なることを独立期待と照合する。追加試験はコミット8e329a02。これは純粋関数の限定回帰であり、TEIの実指紋方式・Reader/Source Index・正式受理・DocumentSession・実Hostの統合成功ではない。既存CI全件失敗の原因も確定していない。
 
+#### C-02e CIの実行開始障害と独立したオフライン検証（2026-11-30）
+
+GitHub Actionsの失敗を試験そのものの失敗と区別する。直前のc192a039は8/8 failure、E0-MAPの再実行後ジョブ141483979142 / 141483981171も `steps=null`、`logs_url=null`。公開TEI #6255のHEAD 7b0a2bbaは10/10 success。非公開SHOの実行枠・予算・支払い等の制限は優先確認候補にとどまり、原因未確定。実行SummaryのAnnotationsとBillingを管理者が確認する（[CI調査記録](https://github.com/hat47x/sho-composer/issues/19#issuecomment-7262145799)）。GitHub公式[課金と利用](https://docs.github.com/en/billing/concepts/product-billing/github-actions)、[ワークフローのトラブルシューティング](https://docs.github.com/en/actions/how-tos/troubleshoot-workflows)も参照。費用・Runner・公開範囲・必須検査は勝手に変更しない。
+
+従来のE0-MAP試験はReaderとの独立照合を1件含むため、npm依存未導入だとファイル読み込み段階で全試験が失敗していた。今回E05のraw mappingとReader独立照合E05Rを別のtestに分離し、ReaderのrequireはE05Rに限定した。E05Rの旧期待（2 occurrence、u/v）を残し、既存の通常CIは引き続き全32件を実行する。GitHub Actionsのワークフローは変更しない。
+
+取得済みの完全なチェックアウトとNode 22以上があれば、依存パッケージが取得できない環境でも次を実行できる（npm ciは不要）。
+
+```bash
+npm run test:editor-offline
+```
+
+選択対象はE01〜E17、EV01〜EV07、ET01〜ET07の31件。E05Rは意図的に対象外。実際のSourceが存在することが前提であり、分離された31件の成功はReader、全suite、実VS Code、TEI接続、GitHub CIの成功を意味しない。新しい試験IDを増やした場合はオフライン選択範囲も見直す。
+
+今回の実測は、修正したテストファイルの構文検査、実テスト名32件の列挙と31件/E05Rの選択、ローカルNode v22.16.0で試験名だけの模擬fixtureを用いた選択条件の確認（31件実行・Reader名の故意失敗fixtureは非実行）に限定。実31件を走らせたわけではない。この実行環境ではGitHub・npm registryを名前解決できず、完全checkoutを取得できなかった。新HEAD f8f375f7も9件すべてfailure。過去の限定7件成功を新HEADの実測に流用しない。
+
+他チャットとの整合：#1551では業務データ・設計情報・UI表示の現在性を分離し、SHO/Studioの編集部品と正式Reader/Source契約を共用する。#3791の増分依存伝播の検討を参照し、表示の切替を原文変更として扱わない。C-02c/dのTEI受渡し条件を維持し、CI障害を理由に意味解析の代替実装を増やさない。
+
 ### C-03 執筆Benchmark（基線）
 
 - **目的**：冷起動/復帰、キー入力→表示p50/p95、IME破損・Undo逸脱、スクロール、メモリ/CPU、オフライン、参照クリック後遅延、保存後原byte、二製品文書同等性を**同一マシン・固定テキスト・固定Plugin構成**で測る。目標閾値は基線後にOwner決定（未測定のms値を性能証拠にしない）。
