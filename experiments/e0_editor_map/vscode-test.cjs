@@ -43,16 +43,40 @@ async function run() {
     session.redo();
     assert.deepEqual(session.getBytes(), expected);
     // The test author explicitly accepts the independently expected change.
-    // Close the clean VS Code view before the existing SHO writer publishes.
+    // Close the exact clean tab before the SHO writer publishes. VS Code owns
+    // TextDocument lifetime: closing a tab need not dispose its document.
     // This does NOT claim a native VS Code edit/save or a human approval.
     assert.equal(doc.isDirty, false);
     assert.deepEqual(fs.readFileSync(filename), raw);
-    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
-    const deadline = Date.now() + 10000;
-    while (!doc.isClosed && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 50));
+    const uri = doc.uri.toString();
+    const originalText = doc.getText();
+    const originalVersion = doc.version;
+    const targetTabs = () => vscode.window.tabGroups.all.flatMap(g => g.tabs)
+      .filter(tab => tab.input instanceof vscode.TabInputText &&
+        tab.input.uri.toString() === uri);
+    const visibleTarget = () => vscode.window.visibleTextEditors.some(e =>
+      e.document.uri.toString() === uri);
+    const waitUntil = async predicate => {
+      const deadline = Date.now() + 10000;
+      while (!predicate() && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      return predicate();
+    };
+    const tabs = targetTabs();
+    assert.equal(tabs.length, 1, 'Exactly one fixture tab must be open');
+    assert.equal(visibleTarget(), true);
+    assert.equal(await vscode.window.tabGroups.close(tabs[0], true), true);
+    assert.equal(await waitUntil(() => targetTabs().length === 0 && !visibleTarget()), true,
+      'Require the actual fixture tab and visible editor to close before SHO save');
+    const documentDisposedBeforeSave = doc.isClosed;
+    if (!documentDisposedBeforeSave) {
+      assert.equal(doc.isDirty, false);
+      assert.equal(doc.version, originalVersion);
+      assert.equal(doc.getText(), originalText);
     }
-    assert.equal(doc.isClosed, true, 'Require actual close before explicit SHO save');
+    console.log(JSON.stringify({ stage: 'editor-tab-closed', documentDisposedBeforeSave }));
+    assert.deepEqual(fs.readFileSync(filename), raw);
     const receipt = session.save();
     assert.equal(receipt.status, 'saved');
     assert.deepEqual(fs.readFileSync(filename), expected);
@@ -65,12 +89,22 @@ async function run() {
     session = openDocument({ path: filename, authorizedRoot: root, requireAuthorizedRoot: true });
     assert.deepEqual(session.getBytes(), expected);
     const reopened = await vscode.workspace.openTextDocument(vscode.Uri.file(filename));
-    assert.notEqual(reopened, doc);
-    await vscode.window.showTextDocument(reopened, { preview: false });
-    assert.equal(reopened.isDirty, false);
-    assert.equal(reopened.getText(), '🐻 no yes\r\n末尾');
+    const reopenedEditor = await vscode.window.showTextDocument(reopened, { preview: false });
+    assert.equal(reopenedEditor.document, reopened);
+    assert.equal(reopened.uri.toString(), uri);
+    assert.equal(await waitUntil(() => visibleTarget() && targetTabs().length === 1), true);
+    assert.equal(await waitUntil(() => !reopened.isDirty &&
+      reopened.getText() === '🐻 no yes\r\n末尾'), true,
+      'Reopened view must actually observe the saved bytes');
+    const documentObjectReused = reopened === doc;
+    if (documentObjectReused) {
+      assert.equal(documentDisposedBeforeSave, false);
+      assert.ok(reopened.version > originalVersion, 'Reused document must observe a newer version');
+    }
+    assert.deepEqual(fs.readFileSync(filename), expected);
     const evidence = { probe: 'SHO-E0-V-selection-save-reopen', vscode: vscode.version,
       editorApiObserved: true, selectionChangedRefused: true,
+      editorTabClosedBeforeSave: true, documentDisposedBeforeSave, documentObjectReused,
       diskUnchangedBeforeExplicitSave: true, writer: 'SHO DocumentSession',
       explicitSaveVerified: true, independentReadVerified: true,
       editorReopenVerified: true, nativeEditorSaveVerified: false,
