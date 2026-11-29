@@ -9,7 +9,10 @@ function fail(code, message) { throw new EditorMapError(code, message); }
 function equalPosition(a, b) {
   return a && b && a.line === b.line && a.character === b.character;
 }
-function readEditor(editor, session, bomView) {
+function readEditorDocument(editor, session, bomView) {
+  if (bomView !== 'preserve' && bomView !== 'strip-one') {
+    fail('invalid-bom-profile', 'Explicit editor BOM view required');
+  }
   const doc = editor && editor.document;
   if (!doc || !doc.uri || doc.uri.scheme !== 'file' ||
       typeof doc.uri.fsPath !== 'string' ||
@@ -22,14 +25,46 @@ function readEditor(editor, session, bomView) {
   if (!Number.isSafeInteger(doc.version) || doc.version < 0) {
     fail('invalid-editor-version', 'Editor version is required');
   }
+  const version = doc.version;
+  const uri = doc.uri.toString();
+  const captured = session.captureEditBuffer();
+  return { doc, version, uri, captured };
+}
+
+function assertDocumentStillCurrent(editor, session, observed) {
+  const { doc, version, uri, captured } = observed;
+  if (editor.document !== doc || doc.uri.toString() !== uri ||
+      doc.version !== version || doc.isDirty || doc.isClosed ||
+      session.checkEditBufferBasis(captured.basis) !== 'current') {
+    fail('stale-editor-selection', 'Editor or session changed during capture');
+  }
+}
+
+// Document-wide analysis does not need a selected fragment. Reuse the exact
+// raw mapping profile with an empty range at the document origin solely to
+// prove full-text equality; no Editor selection is read or synthesized.
+function captureEditorDocumentBasis(editor, session, { bomView } = {}) {
+  const observed = readEditorDocument(editor, session, bomView);
+  const { doc, version, uri, captured } = observed;
+  const origin = { line: 0, character: 0 };
+  mapEditorSelection({
+    sourceBytes: captured.bytes, sourceSha256: captured.basis.bufferSha256,
+    editorText: doc.getText(), start: origin, end: origin,
+    expectedSelectedText: '', bomView
+  });
+  assertDocumentStillCurrent(editor, session, observed);
+  return Object.freeze({ document: doc, version, uri, basis: captured.basis });
+}
+
+function readEditor(editor, session, bomView) {
+  const observed = readEditorDocument(editor, session, bomView);
+  const { doc, version, uri, captured } = observed;
   if (!Array.isArray(editor.selections) || editor.selections.length !== 1 ||
       !editor.selection || !equalPosition(editor.selections[0].start, editor.selection.start) ||
       !equalPosition(editor.selections[0].end, editor.selection.end)) {
     fail('unsupported-editor-selection', 'Exactly one explicit selection is required');
   }
-  const version = doc.version;
   const selection = editor.selection;
-  const captured = session.captureEditBuffer();
   const mapped = mapEditorSelection({
     sourceBytes: captured.bytes, sourceSha256: captured.basis.bufferSha256,
     editorText: doc.getText(), start: selection.start, end: selection.end,
@@ -41,12 +76,16 @@ function readEditor(editor, session, bomView) {
       fail('editor-position-roundtrip-mismatch', 'Editor position mapping differs from exact mapping');
     }
   }
-  if (doc.version !== version || doc.isDirty || doc.isClosed ||
-      session.checkEditBufferBasis(captured.basis) !== 'current') {
-    fail('stale-editor-selection', 'Editor or session changed during capture');
+  assertDocumentStillCurrent(editor, session, observed);
+  if (!Array.isArray(editor.selections) || editor.selections.length !== 1 ||
+      !editor.selection || !equalPosition(editor.selection.start, selection.start) ||
+      !equalPosition(editor.selection.end, selection.end) ||
+      !equalPosition(editor.selections[0].start, selection.start) ||
+      !equalPosition(editor.selections[0].end, selection.end)) {
+    fail('stale-editor-selection', 'Selection changed during capture');
   }
   return {
-    document: doc, version, uri: doc.uri.toString(), basis: captured.basis,
+    document: doc, version, uri, basis: captured.basis,
     start: { line: selection.start.line, character: selection.start.character },
     end: { line: selection.end.line, character: selection.end.character },
     mapped
@@ -54,9 +93,6 @@ function readEditor(editor, session, bomView) {
 }
 
 function captureEditorSelection(editor, session, { bomView } = {}) {
-  if (bomView !== 'preserve' && bomView !== 'strip-one') {
-    fail('invalid-bom-profile', 'Explicit editor BOM view required');
-  }
   const observed = readEditor(editor, session, bomView);
   return Object.freeze({
     ...observed, start: Object.freeze(observed.start), end: Object.freeze(observed.end),
@@ -108,4 +144,7 @@ function checkEditorDocumentBasis(editor, session, captured) {
   return 'current';
 }
 
-module.exports = { captureEditorSelection, applyEditorSelection, checkEditorDocumentBasis };
+module.exports = {
+  captureEditorSelection, applyEditorSelection,
+  captureEditorDocumentBasis, checkEditorDocumentBasis
+};
