@@ -166,3 +166,83 @@ test('E17 equal content from two physical origins has no stable identity in mapp
   assert.equal(Object.hasOwn(a, 'documentId'), false);
   // Origin/Grant/Editor buffer generation are caller responsibilities.
 });
+
+
+// C-01 adapter contract tests. These shapes deliberately stand in for the
+// VS Code host; actual host observations require the separate vscode-test.
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { openDocument } = require('../../src/g2-document.cjs');
+const { captureEditorSelection, applyEditorSelection } = require('./vscode-adapter.cjs');
+function editorFixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-editor-bridge-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const filename = path.join(root, 'note.md');
+  const text = '🐻 no no\r\n末尾';
+  const raw = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), utf8(text)]);
+  fs.writeFileSync(filename, raw);
+  const session = openDocument({ path: filename, authorizedRoot: root, requireAuthorizedRoot: true });
+  const selection = { start: { line: 0, character: 6 }, end: { line: 0, character: 8 } };
+  const doc = {
+    uri: { scheme: 'file', fsPath: filename, toString: () => 'fixture:file:note.md' },
+    version: 1, isDirty: false, isClosed: false,
+    getText: range => range ? text.slice(range.start.character, range.end.character) : text,
+    offsetAt: p => p.character,
+    positionAt: offset => ({ line: 0, character: offset })
+  };
+  return { filename, root, raw, session, doc, editor: { document: doc, selection, selections: [selection] } };
+}
+test('EV01 exact editor selection reaches one shared buffer edit and undo', t => {
+  const f = editorFixture(t);
+  const observed = captureEditorSelection(f.editor, f.session, { bomView: 'strip-one' });
+  assert.deepEqual([observed.mapped.startByte, observed.mapped.endByte], [11, 13]);
+  assert.deepEqual(observed.mapped.expectedBytes, utf8('no'));
+  const result = applyEditorSelection(f.editor, f.session, observed, 'yes');
+  assert.equal(result.effect, 'buffer-only');
+  assert.deepEqual(f.session.getBytes(), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), utf8('🐻 no yes\r\n末尾')]));
+  assert.deepEqual(fs.readFileSync(f.filename), f.raw);
+  f.session.undo();
+  assert.deepEqual(f.session.getBytes(), f.raw);
+  assert.throws(() => applyEditorSelection(f.editor, f.session, observed, 'yes'),
+    { code: 'stale-editor-selection' });
+  f.session.close();
+});
+test('EV02 dirty, other file, multiple selections and host position disagreement are refused', t => {
+  const f = editorFixture(t);
+  const capture = () => captureEditorSelection(f.editor, f.session, { bomView: 'strip-one' });
+  f.doc.isDirty = true;
+  assert.throws(capture, { code: 'editor-not-clean' });
+  f.doc.isDirty = false;
+  const other = path.join(f.root, 'other.md');
+  fs.writeFileSync(other, f.raw);
+  f.doc.uri.fsPath = other;
+  assert.throws(capture, { code: 'editor-source-identity-mismatch' });
+  f.doc.uri.fsPath = f.filename;
+  f.editor.selections.push(f.editor.selection);
+  assert.throws(capture, { code: 'unsupported-editor-selection' });
+  f.editor.selections.pop();
+  f.doc.offsetAt = p => p.character + 1;
+  assert.throws(capture, { code: 'editor-position-roundtrip-mismatch' });
+  assert.equal(f.session.bufferGeneration, 0);
+  assert.deepEqual(f.session.getBytes(), f.raw);
+  assert.deepEqual(fs.readFileSync(f.filename), f.raw);
+  f.session.close();
+});
+test('EV03 version or selection change invalidates an otherwise identical buffer', t => {
+  const f = editorFixture(t);
+  const observed = captureEditorSelection(f.editor, f.session, { bomView: 'strip-one' });
+  f.doc.version++;
+  assert.throws(() => applyEditorSelection(f.editor, f.session, observed, 'yes'),
+    { code: 'stale-editor-selection' });
+  const current = captureEditorSelection(f.editor, f.session, { bomView: 'strip-one' });
+  const other = { start: { line: 0, character: 3 }, end: { line: 0, character: 5 } };
+  f.editor.selection = other;
+  f.editor.selections = [other];
+  assert.throws(() => applyEditorSelection(f.editor, f.session, current, 'yes'),
+    { code: 'stale-editor-selection' });
+  assert.equal(f.session.bufferGeneration, 0);
+  assert.deepEqual(f.session.getBytes(), f.raw);
+  assert.deepEqual(fs.readFileSync(f.filename), f.raw);
+  f.session.close();
+});
