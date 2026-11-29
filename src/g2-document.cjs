@@ -511,6 +511,13 @@ class DocumentSession {
     if (typeof text !== 'string') {
       throw new DocumentError('invalid-input', 'Replacement text must be a string');
     }
+    // Buffer.from silently substitutes U+FFFD for lone UTF-16 surrogates.
+    // Refuse a lossy text edit before touching bytes or the edit history.
+    const replacement = Buffer.from(text, 'utf8');
+    if (decodeStrict(replacement) !== text) {
+      throw new DocumentError('non-roundtrippable-edit',
+        'Replacement text has no exact UTF-8 representation');
+    }
     const view = this.getText();
     const bomBytes = checkBomView(bomView, this._bytes);
     const editorView = bomBytes ? view.slice(1) : view;
@@ -519,7 +526,7 @@ class DocumentSession {
     return this.spliceBytes({
       startByte: span.startByte + bomBytes,
       endByte: span.endByte + bomBytes,
-      bytes: Buffer.from(text, 'utf8'),
+      bytes: replacement,
       expectedBytes: Buffer.from(selected, 'utf8')
     });
   }
