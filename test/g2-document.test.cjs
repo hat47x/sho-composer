@@ -135,6 +135,125 @@ test('D02 no-change save performs zero physical writes and leaves the file untou
   session.close();
 });
 
+test('D02a one session saves twice, then rejects an external edit', t => {
+  const raw = Buffer.concat([BOM, utf8('A\r\n🐻\n末尾')]);
+  const b = Buffer.concat([BOM, utf8('BB\r\n🐻\n末尾')]);
+  const c = Buffer.concat([BOM, utf8('CCC\r\n🐻\n末尾')]);
+  const { doc, root } = setup(t, raw);
+  const { io, writes } = countingIo();
+  const session = openDocument({ path: doc, io });
+  session.replaceText({ oldText: 'A', newText: 'BB' });
+  const first = session.save();
+  assert.equal(first.status, 'saved');
+  assert.equal(first.base.sha256, sha256Hex(raw));
+  assert.equal(first.writeBytes, b.length);
+  assert.equal(first.createdFiles.length, 1);
+  assert.deepEqual(fs.readFileSync(doc), b);
+  assert.deepEqual(session.getBaseBytes(), b);
+  assert.equal(session.disk.sha256, sha256Hex(b));
+  assert.deepEqual(session.disk.fileIdentity, first.publishedFileIdentity);
+  assert.equal(session.bufferGeneration, 1);
+  assert.equal(session.isDirty(), false);
+  const writesBefore = writes.length;
+  const noop = session.save();
+  assert.equal(noop.status, 'saved');
+  assert.equal(noop.effect, 'no-physical-write');
+  assert.equal(noop.writeCount, 0);
+  assert.deepEqual(noop.createdFiles, []);
+  assert.equal(writes.length, writesBefore);
+  assert.deepEqual(fs.readdirSync(root), ['note.md']);
+  session.replaceText({ oldText: 'BB', newText: 'CCC' });
+  assert.equal(session.isDirty(), true);
+  assert.deepEqual(session.previewChanges().blocks[0].removedLines, ['\uFEFFBB\r']);
+  const second = session.save();
+  assert.equal(second.status, 'saved');
+  assert.equal(second.base.sha256, sha256Hex(b));
+  assert.equal(second.writeBytes, c.length);
+  assert.equal(second.createdFiles.length, 1);
+  assert.deepEqual(fs.readFileSync(doc), c);
+  assert.deepEqual(session.getBaseBytes(), c);
+  assert.equal(session.bufferGeneration, 2);
+  assert.equal(session.isDirty(), false);
+  assert.equal(session.disk.eol.crlf, 1);
+  assert.equal(session.disk.eol.lf, 1);
+  assert.equal(session.disk.revision, 'unknown');
+
+  const external = utf8('external D');
+  fs.writeFileSync(doc, external);
+  session.replaceText({ oldText: 'CCC', newText: 'mine' });
+  const pending = session.getBytes();
+  const conflict = session.save();
+  assert.equal(conflict.status, 'conflict');
+  assert.equal(conflict.writeCount, 0);
+  assert.deepEqual(fs.readFileSync(doc), external);
+  assert.deepEqual(session.getBaseBytes(), c);
+  assert.deepEqual(session.getBytes(), pending);
+  assert.equal(session.isDirty(), true);
+  session.close();
+});
+
+test('D02b Save As does not advance the original document base', t => {
+  const raw = utf8('A');
+  const { doc, root } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: 'A', newText: 'B' });
+  const draft = path.join(root, 'draft.md');
+  assert.equal(session.saveDraftAs({ draftPath: draft }).status, 'saved');
+  assert.deepEqual(fs.readFileSync(draft), utf8('B'));
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  assert.deepEqual(session.getBaseBytes(), raw);
+  assert.equal(session.isDirty(), true);
+  assert.equal(session.save().status, 'saved');
+  assert.deepEqual(session.getBaseBytes(), utf8('B'));
+  session.close();
+});
+
+test('D02c unverified publication does not advance the saved base', t => {
+  const raw = utf8('A');
+  const { doc } = setup(t, raw);
+  let failReadback = false;
+  let renamed = false;
+  const io = {
+    ...fs,
+    constants: fs.constants,
+    renameSync(from, to) {
+      fs.renameSync(from, to);
+      renamed = true;
+    },
+    openSync(file, flags, ...rest) {
+      if (failReadback && renamed && path.resolve(String(file)) === path.resolve(doc) &&
+          typeof flags === 'number') {
+        const error = new Error('injected published readback failure');
+        error.code = 'EIO';
+        throw error;
+      }
+      return fs.openSync(file, flags, ...rest);
+    }
+  };
+  const session = openDocument({ path: doc, io });
+  session.replaceText({ oldText: 'A', newText: 'B' });
+  assert.equal(session.save().status, 'saved');
+  session.replaceText({ oldText: 'B', newText: 'C' });
+  renamed = false;
+  failReadback = true;
+  const uncertain = session.save();
+  assert.equal(uncertain.status, 'needs-reconciliation');
+  assert.equal(uncertain.failedStage, 'published-readback');
+  assert.equal(uncertain.base.sha256, sha256Hex(utf8('B')));
+  assert.deepEqual(session.getBaseBytes(), utf8('B'));
+  assert.deepEqual(session.getBytes(), utf8('C'));
+  assert.equal(session.saved.sha256, sha256Hex(utf8('B')));
+  assert.equal(session.isDirty(), true);
+  assert.equal(session.bufferGeneration, 2);
+  assert.deepEqual(fs.readFileSync(doc), utf8('C'));
+  failReadback = false;
+  const retry = session.save();
+  assert.equal(retry.status, 'conflict');
+  assert.equal(retry.writeCount, 0);
+  assert.deepEqual(session.getBaseBytes(), utf8('B'));
+  session.close();
+});
+
 test('D03 external editor change between open and save is a conflict with no write', t => {
   const raw = rawDraft();
   const { doc, root } = setup(t, raw);
@@ -424,6 +543,327 @@ test('D15 a selection that bisects a surrogate pair is rejected', t => {
   assert.throws(() => session.splice({ startUtf16: 0, endUtf16: 1, text: 'x' }),
     { code: 'split-surrogate' });
   assert.equal(session.getBytes().equals(raw), true);
+  session.close();
+});
+
+test('D15a negative UTF-16 offsets never change the editing buffer or disk', t => {
+  const raw = Buffer.concat([BOM, utf8('A🐻Z')]);
+  const { doc, root } = setup(t, raw);
+  const { io, writes } = countingIo();
+  const session = openDocument({ path: doc, io });
+  for (const bomView of ['preserve', 'strip-one']) {
+    for (const [startUtf16, endUtf16] of [[-1, -1], [-99, -99], [-1, 0]]) {
+      assert.throws(() => session.splice({
+        startUtf16, endUtf16, text: 'x', bomView
+      }), { code: 'invalid-span' });
+      assert.deepEqual(session.getBytes(), raw);
+      assert.equal(session.bufferGeneration, 0);
+      assert.equal(session.isDirty(), false);
+      assert.deepEqual(fs.readFileSync(doc), raw);
+      assert.deepEqual(fs.readdirSync(root), ['note.md']);
+      assert.equal(writes.length, 0);
+    }
+  }
+  // Legitimate boundaries remain usable in either explicitly selected view.
+  session.splice({ startUtf16: 0, endUtf16: 0, text: '前', bomView: 'strip-one' });
+  session.splice({ startUtf16: 6, endUtf16: 6, text: '後', bomView: 'preserve' });
+  assert.deepEqual(session.getBytes(), Buffer.concat([BOM, utf8('前A🐻Z後')]));
+  assert.equal(session.bufferGeneration, 2);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  session.close();
+});
+
+test('D15b negative positions in an empty document are refused; zero is valid', t => {
+  const { doc } = setup(t, Buffer.alloc(0));
+  const session = openDocument({ path: doc });
+  assert.throws(() => session.splice({ startUtf16: -1, endUtf16: -1, text: 'x' }),
+    { code: 'invalid-span' });
+  assert.equal(session.bufferGeneration, 0);
+  assert.equal(session.isDirty(), false);
+  assert.deepEqual(session.getBytes(), Buffer.alloc(0));
+  session.splice({ startUtf16: 0, endUtf16: 0, text: 'x' });
+  assert.deepEqual(session.getBytes(), utf8('x'));
+  assert.equal(session.bufferGeneration, 1);
+  assert.deepEqual(fs.readFileSync(doc), Buffer.alloc(0));
+  session.close();
+});
+
+test('D21 captured edit changes only the selected block and not its example', t => {
+  const prefix = Buffer.concat([BOM, utf8('# 検査🔎\r\n\r\n```markdown\r\n| no |\r\n```\r\n\r\n```tei-table\r\n| ')]);
+  const suffix = utf8(' |\r\n```\r\n\r\n```unknown\n保留\n');
+  const raw = Buffer.concat([prefix, utf8('no'), suffix]);
+  const expected = Buffer.concat([prefix, utf8('yes'), suffix]);
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  const captured = session.captureEditBuffer();
+  assert.deepEqual(captured.bytes, raw);
+  assert.equal(captured.basis.bufferSha256, sha256Hex(raw));
+  captured.bytes.fill(0);
+  assert.deepEqual(session.getBytes(), raw);
+  const patch = {
+    basis: captured.basis, startByte: prefix.length, endByte: prefix.length + 2,
+    expectedBytes: utf8('no'), bytes: utf8('yes')
+  };
+  const result = session.applyCapturedEdit(patch);
+  assert.equal(result.effect, 'buffer-only');
+  assert.equal(result.bufferGeneration, 1);
+  assert.deepEqual(session.getBytes(), expected);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  assert.throws(() => session.applyCapturedEdit(patch), { code: 'stale-edit-basis' });
+  assert.deepEqual(session.getBytes(), expected);
+  assert.equal(session.save().status, 'saved');
+  assert.deepEqual(fs.readFileSync(doc), expected);
+  session.close();
+});
+
+test('D22 unchanged target bytes and A-B-A do not revive a captured edit', t => {
+  const raw = utf8('```tei-table\n| no |\n```\n');
+  const changed = utf8('```txt-table\n| no |\n```\n');
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  const { basis } = session.captureEditBuffer();
+  const patch = { basis, startByte: 15, endByte: 17,
+    bytes: utf8('yes'), expectedBytes: utf8('no') };
+  assert.deepEqual(raw.subarray(15, 17), utf8('no'));
+  session.replaceText({ oldText: 'tei-table', newText: 'txt-table' });
+  assert.deepEqual(session.getBytes(), changed);
+  assert.deepEqual(changed.subarray(15, 17), utf8('no'));
+  assert.throws(() => session.applyCapturedEdit(patch), { code: 'stale-edit-basis' });
+  assert.deepEqual(session.getBytes(), changed);
+  assert.equal(session.bufferGeneration, 1);
+  session.replaceText({ oldText: 'txt-table', newText: 'tei-table' });
+  assert.deepEqual(session.getBytes(), raw);
+  assert.equal(session.isDirty(), false);
+  assert.equal(session.bufferGeneration, 2);
+  assert.throws(() => session.applyCapturedEdit(patch), { code: 'stale-edit-basis' });
+  assert.equal(session.bufferGeneration, 2);
+  assert.deepEqual(session.getBytes(), raw);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  session.close();
+});
+
+test('D23 capture from another session or a mismatched fragment is rejected', t => {
+  const raw = utf8('no');
+  const { doc, root } = setup(t, raw);
+  const other = path.join(root, 'other.md');
+  fs.writeFileSync(other, raw);
+  const first = openDocument({ path: doc });
+  const second = openDocument({ path: other });
+  const reopened = openDocument({ path: doc });
+  const patch = { basis: first.captureEditBuffer().basis,
+    startByte: 0, endByte: 2, bytes: utf8('yes'), expectedBytes: raw };
+  for (const session of [second, reopened]) {
+    assert.throws(() => session.applyCapturedEdit(patch), { code: 'stale-edit-basis' });
+    assert.equal(session.bufferGeneration, 0);
+    assert.deepEqual(session.getBytes(), raw);
+    session.close();
+  }
+  assert.throws(() => first.applyCapturedEdit({ ...patch, expectedBytes: utf8('xx') }),
+    { code: 'fragment-mismatch' });
+  assert.throws(() => first.applyCapturedEdit({ ...patch, expectedBytes: null }),
+    { code: 'invalid-edit-basis' });
+  assert.deepEqual(first.getBytes(), raw);
+  assert.equal(first.bufferGeneration, 0);
+  assert.equal(first.isDirty(), false);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  assert.deepEqual(fs.readFileSync(other), raw);
+  first.close();
+  assert.throws(() => first.applyCapturedEdit(patch), { code: 'document-closed' });
+});
+
+test('D24 buffer basis remains current after a verified save without editing', t => {
+  const { doc } = setup(t, utf8('A'));
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: 'A', newText: 'B' });
+  const { basis } = session.captureEditBuffer();
+  assert.equal(session.save().status, 'saved');
+  assert.equal(session.bufferGeneration, 1);
+  session.applyCapturedEdit({ basis, startByte: 0, endByte: 1,
+    bytes: utf8('C'), expectedBytes: utf8('B') });
+  assert.deepEqual(session.getBytes(), utf8('C'));
+  assert.deepEqual(fs.readFileSync(doc), utf8('B'));
+  assert.deepEqual(session.getBaseBytes(), utf8('B'));
+  assert.equal(session.bufferGeneration, 2);
+  assert.equal(session.isDirty(), true);
+  session.close();
+});
+
+test('D25 deferred diagnostics use the same read-only buffer currency check', async t => {
+  const { doc } = setup(t, utf8('A'));
+  const session = openDocument({ path: doc });
+  const other = openDocument({ path: doc });
+  const old = session.captureEditBuffer();
+  let deliver;
+  const pending = new Promise(resolve => { deliver = resolve; });
+  const result = pending.then(() => session.checkEditBufferBasis(old.basis));
+  assert.equal(session.checkEditBufferBasis(old.basis), 'current');
+  assert.equal(other.checkEditBufferBasis(old.basis), 'stale');
+  assert.equal(session.checkEditBufferBasis(null), 'invalid');
+  assert.equal(session.checkEditBufferBasis({ ...old.basis, bufferSha256: '0'.repeat(64) }), 'stale');
+  session.replaceText({ oldText: 'A', newText: 'B' });
+  session.undo();
+  assert.deepEqual(session.getBytes(), utf8('A'));
+  deliver();
+  assert.equal(await result, 'stale');
+  const current = session.captureEditBuffer().basis;
+  assert.equal(session.checkEditBufferBasis(current), 'current');
+  assert.equal(session.bufferGeneration, 2);
+  assert.equal(session.isDirty(), false);
+  assert.deepEqual(fs.readFileSync(doc), utf8('A'));
+  other.close();
+  session.close();
+  assert.equal(session.checkEditBufferBasis(current), 'closed');
+});
+
+test('D26 undo and redo share raw and captured edit history across a verified save', t => {
+  const raw = Buffer.concat([BOM, utf8('A🐻\r\n| no |\n')]);
+  const b = Buffer.concat([BOM, utf8('B🐻\r\n| no |\n')]);
+  const c = Buffer.concat([BOM, utf8('B🐻\r\n| yes |\n')]);
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  const start = Buffer.concat([BOM, utf8('B🐻\r\n| ')]).length;
+  assert.equal(session.undo(), null);
+  session.splice({ startUtf16: 1, endUtf16: 2, text: 'B' });
+  const captured = session.captureEditBuffer();
+  session.applyCapturedEdit({ basis: captured.basis, startByte: start, endByte: start + 2,
+    bytes: utf8('yes'), expectedBytes: utf8('no') });
+  assert.deepEqual(session.getBytes(), c);
+  assert.equal(session.getEditHistoryState().undoCount, 2);
+  assert.equal(session.getEditHistoryState().retainedBytes, 7);
+  assert.equal(session.save().status, 'saved');
+  const savedBasis = session.captureEditBuffer().basis;
+  assert.equal(session.undo().historyAction, 'undo');
+  assert.deepEqual(session.getBytes(), b);
+  assert.equal(session.isDirty(), true);
+  assert.equal(session.checkEditBufferBasis(savedBasis), 'stale');
+  assert.equal(session.undo().historyAction, 'undo');
+  assert.deepEqual(session.getBytes(), raw);
+  assert.deepEqual(fs.readFileSync(doc), c);
+  assert.equal(session.undo(), null);
+  assert.equal(session.redo().historyAction, 'redo');
+  assert.deepEqual(session.getBytes(), b);
+  assert.equal(session.redo().historyAction, 'redo');
+  assert.deepEqual(session.getBytes(), c);
+  assert.equal(session.isDirty(), false);
+  assert.equal(session.bufferGeneration, 6);
+  assert.equal(session.checkEditBufferBasis(savedBasis), 'stale');
+  assert.equal(session.redo(), null);
+  assert.equal(session.save().effect, 'no-physical-write');
+  assert.equal(session.getEditHistoryState().retainedBytes, 7);
+  session.undo();
+  assert.equal(session.save().status, 'saved');
+  assert.deepEqual(fs.readFileSync(doc), b);
+  assert.equal(session.redo().historyAction, 'redo');
+  assert.deepEqual(session.getBytes(), c);
+  assert.equal(session.isDirty(), true);
+  assert.deepEqual(fs.readFileSync(doc), b);
+  session.close();
+});
+
+test('D27 new changes discard redo, but rejected and byte-identical edits do not', t => {
+  const { doc } = setup(t, utf8('A'));
+  const session = openDocument({ path: doc });
+  session.replaceText({ oldText: 'A', newText: 'BB' });
+  session.undo();
+  const before = session.getEditHistoryState();
+  assert.equal(before.redoCount, 1);
+  assert.throws(() => session.spliceBytes({ startByte: 0, endByte: 1,
+    bytes: utf8('X'), expectedBytes: utf8('Z') }), { code: 'fragment-mismatch' });
+  assert.deepEqual(session.getEditHistoryState(), before);
+  session.spliceBytes({ startByte: 0, endByte: 1, bytes: utf8('A') });
+  assert.deepEqual(session.getEditHistoryState(), before);
+  session.replaceText({ oldText: 'A', newText: 'C' });
+  assert.equal(session.redo(), null);
+  assert.equal(session.getEditHistoryState().retainedBytes, 2);
+  session.undo();
+  assert.deepEqual(session.getBytes(), utf8('A'));
+  assert.deepEqual(fs.readFileSync(doc), utf8('A'));
+  session.close();
+});
+
+test('D28 local history bounds retain only a contiguous reversible suffix', t => {
+  const { doc } = setup(t, Buffer.alloc(0));
+  const session = openDocument({ path: doc });
+  for (let i = 0; i < 130; i++) {
+    session.spliceBytes({ startByte: i, endByte: i, bytes: utf8('x') });
+  }
+  const state = session.getEditHistoryState();
+  assert.equal(state.undoCount, 128);
+  assert.equal(state.retainedBytes, 128);
+  assert.equal(state.truncated, true);
+  for (let i = 0; i < 128; i++) assert.equal(session.undo().historyAction, 'undo');
+  assert.deepEqual(session.getBytes(), utf8('xx'));
+  assert.equal(session.undo(), null);
+  assert.equal(session.getEditHistoryState().redoCount, 128);
+  assert.deepEqual(fs.readFileSync(doc), Buffer.alloc(0));
+  session.close();
+});
+
+test('D29 history byte budget cannot skip an oversized change and undo older offsets', t => {
+  const raw = Buffer.alloc(3 * 1024 * 1024, 0x61);
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc, maxBytes: raw.length });
+  session.spliceBytes({ startByte: 0, endByte: 1, bytes: utf8('b') });
+  const replacement = Buffer.alloc(raw.length, 0x63);
+  session.spliceBytes({ startByte: 0, endByte: raw.length, bytes: replacement });
+  assert.equal(session.getEditHistoryState().undoCount, 0);
+  assert.equal(session.getEditHistoryState().retainedBytes, 0);
+  assert.equal(session.getEditHistoryState().truncated, true);
+  assert.equal(session.undo(), null);
+  assert.deepEqual(session.getBytes(), replacement);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  session.close();
+});
+
+test('D30 raw-byte undo and redo preserve invalid UTF-8 exactly', t => {
+  const raw = Buffer.from([0xff, 0x00, 0xfe]);
+  const changed = Buffer.from([0xff, 0x80, 0x81, 0xfe]);
+  const { doc } = setup(t, raw);
+  const session = openDocument({ path: doc });
+  const replacement = Buffer.from([0x80, 0x81]);
+  session.spliceBytes({ startByte: 1, endByte: 2, bytes: replacement });
+  replacement.fill(0);
+  assert.deepEqual(session.getBytes(), changed);
+  session.undo();
+  assert.deepEqual(session.getBytes(), raw);
+  assert.equal(session.isDirty(), false);
+  session.redo();
+  assert.deepEqual(session.getBytes(), changed);
+  assert.equal(session.isDirty(), true);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  session.close();
+});
+
+test('D31 invalid UTF-16 replacements never become silent U+FFFD edits', t => {
+  const raw = Buffer.concat([BOM, utf8('A🐻\r\n末尾')]);
+  const { doc, root } = setup(t, raw);
+  const { io, writes } = countingIo();
+  const session = openDocument({ path: doc, io });
+  const captured = session.captureEditBuffer();
+  const history = session.getEditHistoryState();
+  for (const invalid of ['\uD800', '\uDC00', 'x\uD800y', '\uDC00\uD800']) {
+    assert.throws(() => session.splice({ startUtf16: 1, endUtf16: 2, text: invalid }),
+      { code: 'non-roundtrippable-edit' });
+    assert.throws(() => session.replaceText({ oldText: 'A', newText: invalid }),
+      { code: 'non-roundtrippable-edit' });
+    assert.deepEqual(session.getBytes(), raw);
+    assert.equal(session.bufferGeneration, 0);
+    assert.equal(session.checkEditBufferBasis(captured.basis), 'current');
+    assert.deepEqual(session.getEditHistoryState(), history);
+    assert.equal(session.isDirty(), false);
+    assert.deepEqual(fs.readFileSync(doc), raw);
+    assert.equal(writes.length, 0);
+    assert.deepEqual(fs.readdirSync(root), ['note.md']);
+  }
+  // A complete supplementary scalar and an intentionally typed replacement
+  // character are valid input. Neither is automatically normalized away.
+  session.splice({ startUtf16: 0, endUtf16: 1, bomView: 'strip-one', text: '🔎\uFFFD' });
+  const expected = Buffer.concat([BOM, utf8('🔎\uFFFD🐻\r\n末尾')]);
+  assert.deepEqual(session.getBytes(), expected);
+  assert.equal(session.getEditHistoryState().undoCount, 1);
+  session.undo();
+  assert.deepEqual(session.getBytes(), raw);
+  assert.deepEqual(fs.readFileSync(doc), raw);
   session.close();
 });
 

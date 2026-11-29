@@ -40,7 +40,10 @@ test('A-01a a document inside the authorized root saves normally', t => {
   assert.equal(receipt.coverage.authorizedRootProvided, true);
   assert.equal(receipt.coverage.authorizationBasis, 'explicit-root-realpath');
   assert.equal(fs.readFileSync(doc).equals(expected), true);
-  assert.equal(session.disk.sha256, sha256Hex(raw));
+  assert.equal(receipt.base.sha256, sha256Hex(raw));
+  assert.equal(receipt.saved.sha256, sha256Hex(expected));
+  assert.equal(session.disk.sha256, sha256Hex(expected));
+  assert.deepEqual(session.getBaseBytes(), expected);
   session.close();
 });
 

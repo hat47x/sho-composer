@@ -30,6 +30,9 @@ const {
 const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
 const TEMP_PREFIX = '.sho-tmp-';
 const TEMP_ATTEMPTS = 8;
+// Provisional local history budget; no persistence or GUI grouping yet.
+const MAX_HISTORY_EDITS = 128;
+const MAX_HISTORY_BYTES = 4 * 1024 * 1024;
 
 class DocumentError extends Error {
   constructor(code, message) {
@@ -161,7 +164,8 @@ function utf16SpanToByteSpan(text, startUtf16, endUtf16) {
   if (endUtf16 < startUtf16) {
     throw new DocumentError('invalid-span', 'Span end must not precede its start');
   }
-  if (startUtf16 > text.length || endUtf16 > text.length) {
+  if (startUtf16 < 0 || endUtf16 < 0 ||
+      startUtf16 > text.length || endUtf16 > text.length) {
     throw new DocumentError('invalid-span', 'Span must stay inside the editor view');
   }
   if (splitSurrogate(text, startUtf16) || splitSurrogate(text, endUtf16)) {
@@ -201,7 +205,7 @@ class DocumentSession {
     this.grant = grant || null;
     this.resolvedRealPath = resolvedRealPath || null;
     this.requireAuthorizedRoot = requireAuthorizedRoot === true;
-    // ---- R0: what the disk held when the document was opened -------------
+    // ---- R0: last independently observed saved base ---------------------
     this.disk = {
       sha256: disk.sha256,
       byteLength: disk.byteLength,
@@ -218,6 +222,12 @@ class DocumentSession {
     this._text = disk.text;
     this.textMode = disk.utf8Strict ? 'utf-8-exact' : 'raw-bytes-only';
     this.bufferGeneration = 0;
+    // Ephemeral session identity; never persisted or used as a write Grant.
+    this._editSessionId = crypto.randomUUID();
+    this._undo = [];
+    this._redo = [];
+    this._historyBytes = 0;
+    this._historyTruncated = false;
     this.dirty = false;
     this.closed = false;
     // ---- last accepted save ---------------------------------------------
@@ -250,6 +260,117 @@ class DocumentSession {
   getBytes() {
     this._assertOpen();
     return Buffer.from(this._bytes);
+  }
+
+  // Capture the exact buffer read by an asynchronous editor/diagnostic task.
+  // Bytes are a detached copy; the basis is not a semantic or disk authority.
+  captureEditBuffer() {
+    this._assertOpen();
+    const bytes = this.getBytes();
+    return {
+      basis: Object.freeze({
+        sessionId: this._editSessionId,
+        bufferGeneration: this.bufferGeneration,
+        bufferSha256: sha256Hex(bytes)
+      }),
+      bytes
+    };
+  }
+
+  // Read-only currency check shared by edit application and diagnostic consumers.
+  // A current buffer says nothing about plugin versions or external inputs.
+  checkEditBufferBasis(basis) {
+    if (this.closed) return 'closed';
+    if (!basis || typeof basis.sessionId !== 'string' ||
+        !Number.isSafeInteger(basis.bufferGeneration) ||
+        basis.bufferGeneration < 0 ||
+        typeof basis.bufferSha256 !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(basis.bufferSha256)) return 'invalid';
+    if (basis.sessionId !== this._editSessionId ||
+        basis.bufferGeneration !== this.bufferGeneration ||
+        basis.bufferSha256 !== sha256Hex(this._bytes)) return 'stale';
+    return 'current';
+  }
+
+  // The caller must resolve the exact fragment from the captured snapshot.
+  // Check and splice synchronously; no asynchronous callback may intervene.
+  // This guard is for buffer currency, NOT plugin/Role qualification or save.
+  applyCapturedEdit({ basis, startByte, endByte, bytes, expectedBytes } = {}) {
+    this._assertOpen();
+    const currency = this.checkEditBufferBasis(basis);
+    if (currency === 'invalid' || !Buffer.isBuffer(expectedBytes)) {
+      throw new DocumentError('invalid-edit-basis',
+        'Expected a captured buffer basis and exact fragment bytes');
+    }
+    if (currency !== 'current') {
+      throw new DocumentError('stale-edit-basis',
+        'Edit was prepared against a different session or buffer generation');
+    }
+    return this.spliceBytes({ startByte, endByte, bytes, expectedBytes });
+  }
+
+  // One bounded history for all edit paths. A history entry owns only the
+  // changed fragment, not a second document snapshot. Undo/redo are edits:
+  // generation advances and dirty is recomputed against the saved base.
+  getEditHistoryState() {
+    this._assertOpen();
+    return {
+      undoCount: this._undo.length,
+      redoCount: this._redo.length,
+      retainedBytes: this._historyBytes,
+      maxEdits: MAX_HISTORY_EDITS,
+      maxBytes: MAX_HISTORY_BYTES,
+      truncated: this._historyTruncated
+    };
+  }
+
+  _recordHistory(startByte, before, after) {
+    if (before.equals(after)) return;
+    for (const entry of this._redo) this._historyBytes -= entry.cost;
+    this._redo = [];
+    const cost = before.length + after.length;
+    if (cost > MAX_HISTORY_BYTES) {
+      // Cannot skip this change and then undo an older, incompatible patch.
+      this._undo = [];
+      this._historyBytes = 0;
+      this._historyTruncated = true;
+      return;
+    }
+    while (this._undo.length >= MAX_HISTORY_EDITS ||
+           this._historyBytes + cost > MAX_HISTORY_BYTES) {
+      this._historyBytes -= this._undo.shift().cost;
+      this._historyTruncated = true;
+    }
+    this._undo.push({
+      startByte, before: Buffer.from(before), after: Buffer.from(after), cost
+    });
+    this._historyBytes += cost;
+  }
+
+  undo() {
+    this._assertOpen();
+    const entry = this._undo[this._undo.length - 1];
+    if (!entry) return null;
+    const result = this._spliceBytes({
+      startByte: entry.startByte, endByte: entry.startByte + entry.after.length,
+      bytes: entry.before, expectedBytes: entry.after
+    }, false);
+    this._undo.pop();
+    this._redo.push(entry);
+    return { ...result, historyAction: 'undo' };
+  }
+
+  redo() {
+    this._assertOpen();
+    const entry = this._redo[this._redo.length - 1];
+    if (!entry) return null;
+    const result = this._spliceBytes({
+      startByte: entry.startByte, endByte: entry.startByte + entry.before.length,
+      bytes: entry.after, expectedBytes: entry.before
+    }, false);
+    this._redo.pop();
+    this._undo.push(entry);
+    return { ...result, historyAction: 'redo' };
   }
 
   getBaseBytes() {
@@ -328,7 +449,11 @@ class DocumentSession {
   // UTF-8 scalar boundaries are only enforced when the document has an exact
   // UTF-8 text view. A document that is not strict UTF-8 can still be kept and
   // edited byte-exactly: an unparsable document must not become unsavable.
-  spliceBytes({ startByte, endByte, bytes, expectedBytes = null }) {
+  spliceBytes(edit) {
+    return this._spliceBytes(edit, true);
+  }
+
+  _spliceBytes({ startByte, endByte, bytes, expectedBytes = null }, recordHistory) {
     this._assertOpen();
     if (!Buffer.isBuffer(bytes)) {
       throw new DocumentError('invalid-input', 'Replacement must be a Buffer');
@@ -363,7 +488,9 @@ class DocumentSession {
       this._bytes.subarray(0, startByte), bytes, this._bytes.subarray(endByte)
     ], size);
     if (this.textMode === 'utf-8-exact') decodeStrict(candidate);
+    const before = this._bytes.subarray(startByte, endByte);
     this._applyCandidate(candidate);
+    if (recordHistory) this._recordHistory(startByte, before, bytes);
     return {
       kind: 'sho-g2-buffer-edit',
       effect: 'buffer-only',
@@ -384,6 +511,13 @@ class DocumentSession {
     if (typeof text !== 'string') {
       throw new DocumentError('invalid-input', 'Replacement text must be a string');
     }
+    // Buffer.from silently substitutes U+FFFD for lone UTF-16 surrogates.
+    // Refuse a lossy text edit before touching bytes or the edit history.
+    const replacement = Buffer.from(text, 'utf8');
+    if (decodeStrict(replacement) !== text) {
+      throw new DocumentError('non-roundtrippable-edit',
+        'Replacement text has no exact UTF-8 representation');
+    }
     const view = this.getText();
     const bomBytes = checkBomView(bomView, this._bytes);
     const editorView = bomBytes ? view.slice(1) : view;
@@ -392,7 +526,7 @@ class DocumentSession {
     return this.spliceBytes({
       startByte: span.startByte + bomBytes,
       endByte: span.endByte + bomBytes,
-      bytes: Buffer.from(text, 'utf8'),
+      bytes: replacement,
       expectedBytes: Buffer.from(selected, 'utf8')
     });
   }
@@ -547,7 +681,10 @@ class DocumentSession {
     this._assertOpen();
     const effects = this.effects;
     const writeCallsAtStart = effects.writeCalls;
+    const writeBytesAtStart = effects.writeBytes;
+    const createdFilesAtStart = effects.filesCreated.length;
     const writeCount = () => effects.writeCalls - writeCallsAtStart;
+    const createdFiles = () => effects.filesCreated.slice(createdFilesAtStart);
     const candidate = Buffer.from(this._bytes);
     const baseReceipt = {
       kind: 'sho-g2-document-save',
@@ -655,7 +792,7 @@ class DocumentSession {
           reason: 'temp-create-failed',
           effect: 'no-write',
           errorCode: temp.code,
-          createdFiles: effects.filesCreated.slice()
+          createdFiles: createdFiles()
         };
       }
       fd = temp.fd;
@@ -675,7 +812,7 @@ class DocumentSession {
           failedStage: stage,
           errorCode: error.code || 'unknown',
           candidatePath: tempPath,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -692,7 +829,7 @@ class DocumentSession {
           effect: 'candidate-file-may-exist',
           failedStage: stage,
           candidatePath: tempPath,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -709,7 +846,7 @@ class DocumentSession {
           effect: 'candidate-file-may-exist',
           errorCode: error.code || 'unknown',
           candidatePath: tempPath,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -723,7 +860,7 @@ class DocumentSession {
             sha256: sha256Hex(target.bytes), byteLength: target.bytes.length
           },
           candidatePath: tempPath,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -735,7 +872,7 @@ class DocumentSession {
           reason: 'target-file-identity-changed-before-replace',
           effect: 'candidate-file-may-exist',
           candidatePath: tempPath,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -759,7 +896,7 @@ class DocumentSession {
           effect: 'source-file-replaced-content-unverified',
           failedStage: stage,
           errorCode: error.code || 'unknown',
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -770,7 +907,7 @@ class DocumentSession {
           reason: 'published-readback-mismatch',
           effect: 'source-file-replaced-content-unverified',
           failedStage: stage,
-          createdFiles: effects.filesCreated.slice(),
+          createdFiles: createdFiles(),
           writeCount: writeCount()
         };
       }
@@ -789,6 +926,26 @@ class DocumentSession {
         directoryFsync = error.code === 'EPERM' || error.code === 'EISDIR' ||
           error.code === 'EINVAL' ? 'unsupported' : 'failed';
       }
+      // Only a verified publication advances the comparison base. The
+      // receipt above still describes the previous base for this attempt.
+      // Keep the editor mode and generation unchanged; saving is not editing.
+      const savedBytes = Buffer.from(published.bytes);
+      const bom = hasBom(savedBytes);
+      let strict = false;
+      try {
+        strict = Buffer.from(decodeStrict(savedBytes), 'utf8').equals(savedBytes);
+      } catch (_) { /* raw-only sessions may contain non-UTF-8 bytes */ }
+      this.disk = {
+        sha256: sha256Hex(savedBytes),
+        byteLength: savedBytes.length,
+        bomPresent: bom,
+        bomOffsetBytes: bom ? 3 : 0,
+        eol: describeEol(savedBytes),
+        utf8Strict: strict,
+        fileIdentity: published.identity,
+        revision: 'unknown'
+      };
+      this.diskBytes = savedBytes;
       this.dirty = false;
       this.saved = {
         sha256: sha256Hex(candidate),
@@ -804,8 +961,8 @@ class DocumentSession {
         reason: 'explicit-save',
         effect: 'source-file-replaced',
         writeCount: writeCount(),
-        writeBytes: effects.writeBytes,
-        createdFiles: effects.filesCreated.slice(),
+        writeBytes: effects.writeBytes - writeBytesAtStart,
+        createdFiles: createdFiles(),
         saved: {
           sha256: sha256Hex(candidate),
           byteLength: candidate.length,
@@ -828,7 +985,7 @@ class DocumentSession {
         failedStage: stage,
         errorCode: error.code || 'unknown',
         candidatePath: tempPath,
-        createdFiles: effects.filesCreated.slice(),
+        createdFiles: createdFiles(),
         writeCount: writeCount()
       };
     }
@@ -951,6 +1108,9 @@ class DocumentSession {
   close() {
     this._assertOpen();
     this.closed = true;
+    this._undo = [];
+    this._redo = [];
+    this._historyBytes = 0;
     return {
       kind: 'sho-g2-document-close',
       path: this.path,
