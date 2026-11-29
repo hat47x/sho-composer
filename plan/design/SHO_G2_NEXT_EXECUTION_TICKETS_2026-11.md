@@ -279,6 +279,16 @@ npm run test:editor-offline
 
 他チャットとの整合：#1551では業務データ・設計情報・UI表示の現在性を分離し、SHO/Studioの編集部品と正式Reader/Source契約を共用する。#3791の増分依存伝播の検討を参照し、表示の切替を原文変更として扱わない。C-02c/dのTEI受渡し条件を維持し、CI障害を理由に意味解析の代替実装を増やさない。
 
+#### C-02f 実Host証跡の欠落を拒否する（2026-11-30）
+
+TEI #1551の[PR #6255](https://github.com/hat47x/tei-platform/pull/6255)で規則回答の識別子集合（欠落・重複・未知ID）を照合する試験を進めていることを他チャットから確認し、SHOの実Host証跡にも同様の欠落検出を適用した。既存E0-Vの `vscode-test.cjs` は `documentDiagnosticCaptureWithMultipleSelections` を記録するが、従来workflowの必須true項目に含めていなかった。
+
+`experiments/e0_editor_map/receipt.cjs` に検査を抽出し、現行証跡22項目の完全な集合、指定VS Code版・probe・Writer、14個の必須true、3個の限定資格false、2個の寿命観測boolean、再利用/破棄の整合を要求する。未知項目の追加は黙って受理せず、この試験限定の証跡契約と独立期待を明示的に更新する。証跡の形式と値の照合は、実Host試行・正式保存・人の承認・IMEの証明そのものではない。
+
+ER01〜ER05を追加し、Node v22.16.0で `node --test receipt.test.cjs` を隔離ローカルディレクトリにて実行、5/5 PASS、fail0/skip0。全項目の個別欠落、未知項目、非boolean、必須true/falseの反転、版・probe・Writer不一致、寿命矛盾を拒否。ローカルの `git hash-object` とGitHubのblob SHAは validator 78520ac68eeef11246fd9887471f882e02eee178 / test b5e709e1dbe9457f4e0b29db838e69d74710cdd1 で一致。実Hostの出力オブジェクトと独立fixtureの22キーの一致も静的に確認した。通常E0-Vの既存mapping試験にこの5件を追加し、実Host実行後に同じvalidatorを使用する。依存不要の単独再実行は `node --test experiments/e0_editor_map/receipt.test.cjs`。オフライン31件のコマンドは変更しない。
+
+従来HEAD 5649c073のActionsは9/9 failure。ローカル環境に完全checkoutなし、GitHub/npm registryのDNS解決不可を再確認。31件の実回帰、実VS Code、TEI Reader接続は未検証。今回の変更は証跡検査を強めるものであり、Actionsの起動障害を解消したものではない。CI条件を緩和せずDraftを維持する。TEI側のSource保存・Preview共用化は #4583 の既存担当へ委ね、別実装を増やさない。
+
 ### C-03 執筆Benchmark（基線）
 
 - **目的**：冷起動/復帰、キー入力→表示p50/p95、IME破損・Undo逸脱、スクロール、メモリ/CPU、オフライン、参照クリック後遅延、保存後原byte、二製品文書同等性を**同一マシン・固定テキスト・固定Plugin構成**で測る。目標閾値は基線後にOwner決定（未測定のms値を性能証拠にしない）。
