@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const {
-  inspectRaw, inspectFences, planFenceBodyEdit, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES
+  inspectRaw, inspectFences, planFenceBodyEdit, applyFenceBodyEdit, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES
 } = require('../src/g1b-reader.cjs');
 
 const fixtureDir = path.resolve(__dirname, '../plan/research/fixtures');
@@ -239,6 +239,113 @@ test('F10 scoped patch rejects a different body, stale selection and delimiter i
     endByte: prefix.length + 3, expectedBytes: utf8('\n'), bytes: utf8('') }), { code: 'fence-boundary-changed' });
   assert.throws(() => planFenceBodyEdit(raw, { ...args, bytes: Buffer.from([0xff]) }), { code: 'invalid-utf8' });
   assert.deepEqual(raw, Buffer.concat([prefix, body, suffix]));
+});
+
+test('F11 live fence consumer checks both scope and current buffer before editing', t => {
+  const { openDocument } = require('../src/g2-document.cjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-fence-consumer-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const doc = path.join(tmp, 'note.md');
+  const prefix = utf8('```markdown\n| no |\n```\n\n```tei-table\n| ');
+  const suffix = utf8(' |\n```\n');
+  const raw = Buffer.concat([prefix, utf8('no'), suffix]);
+  const expected = Buffer.concat([prefix, utf8('yes'), suffix]);
+  fs.writeFileSync(doc, raw);
+  const session = openDocument({ path: doc });
+  const basis = session.captureEditBuffer().basis;
+  const edit = { basis, ordinal: 2, expectedInfo: 'tei-table',
+    startByte: prefix.length, endByte: prefix.length + 2,
+    expectedBytes: utf8('no'), bytes: utf8('yes') };
+  const history = session.getEditHistoryState();
+  assert.throws(() => applyFenceBodyEdit(session, { ...edit, ordinal: 1 }),
+    { code: 'unmapped-fence' });
+  assert.throws(() => applyFenceBodyEdit(session, { ...edit, startByte: 14, endByte: 16 }),
+    { code: 'outside-fence-body' });
+  assert.throws(() => applyFenceBodyEdit(session, { ...edit, bytes: utf8('```\n') }),
+    { code: 'fence-boundary-changed' });
+  assert.deepEqual(session.getEditHistoryState(), history);
+  assert.equal(session.bufferGeneration, 0);
+  assert.deepEqual(session.getBytes(), raw);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+
+  const outcome = applyFenceBodyEdit(session, edit);
+  assert.equal(outcome.effect, 'buffer-only');
+  assert.deepEqual(session.getBytes(), expected);
+  assert.equal(session.getEditHistoryState().undoCount, 1);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  session.undo();
+  assert.deepEqual(session.getBytes(), raw);
+  assert.throws(() => applyFenceBodyEdit(session, edit), { code: 'fence-edit-basis-stale' });
+  assert.equal(session.bufferGeneration, 2);
+  const other = openDocument({ path: doc });
+  assert.throws(() => applyFenceBodyEdit(other, edit), { code: 'fence-edit-basis-stale' });
+  other.close();
+  session.redo();
+  assert.deepEqual(session.getBytes(), expected);
+  session.close();
+  assert.throws(() => applyFenceBodyEdit(session, edit), { code: 'fence-edit-basis-closed' });
+});
+
+test('F12 test-only typed operation adapter keeps explanation and definition separate', t => {
+  // A synthetic format adapter, NOT the production TEI resolver/parser.
+  // The single operation mirrors the existing TEI Reference test
+  // set-attribute-required, but uses an ordinary Markdown scratch document.
+  const { openDocument } = require('../src/g2-document.cjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-typed-fixture-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const doc = path.join(tmp, 'note.md');
+  const row = '| snapshotFingerprint | std.text | no | Snapshot |';
+  const prefix = utf8('```markdown\r\n' + row + '\r\n```\r\n\r\n```tei-table\r\n');
+  const body = utf8(row + '\r\n');
+  const suffix = utf8('```\r\n');
+  const raw = Buffer.concat([prefix, body, suffix]);
+  const expected = Buffer.concat([prefix,
+    utf8('| snapshotFingerprint | std.text | yes | Snapshot |\r\n'), suffix]);
+  fs.writeFileSync(doc, raw);
+  const session = openDocument({ path: doc });
+  const capture = session.captureEditBuffer();
+  const report = inspectFences(capture.bytes);
+  const selected = report.fences[1];
+  assert.deepEqual(selected.bodySpan, { startByte: prefix.length, endByte: prefix.length + body.length });
+  const pin = Object.freeze({
+    languageID: 'fixture.table', contractVersion: '1',
+    contractFingerprint: 'fixture-contract-1', implementationID: 'fixture-parser',
+    implementationFingerprint: 'fixture-implementation-1'
+  });
+  const fields = Object.keys(pin);
+  const binding = Object.freeze({ role: 'definition', pin });
+  // A current resolver result is supplied by the test. Never infer it from
+  // the fence info string, nor treat this as a real authority check.
+  function applyTypedFixture(operation, current) {
+    if (!current || current.role !== binding.role || !current.pin ||
+        fields.some(k => current.pin[k] !== pin[k])) return 'unavailable';
+    if (!operation || operation.op !== 'set-attribute-required' ||
+        operation.id !== 'studio.inspection_response.snapshot_fingerprint' ||
+        typeof operation.required !== 'boolean') return 'invalid-operation';
+    const startByte = selected.bodySpan.startByte +
+      utf8('| snapshotFingerprint | std.text | ').length;
+    return applyFenceBodyEdit(session, {
+      basis: capture.basis, ordinal: selected.ordinal, expectedInfo: selected.info,
+      startByte, endByte: startByte + 2, expectedBytes: utf8('no'),
+      bytes: utf8(operation.required ? 'yes' : 'no')
+    });
+  }
+  const op = { op: 'set-attribute-required',
+    id: 'studio.inspection_response.snapshot_fingerprint', required: true };
+  assert.equal(applyTypedFixture(op, null), 'unavailable');
+  assert.equal(applyTypedFixture(op, { ...binding, role: 'example' }), 'unavailable');
+  assert.equal(applyTypedFixture(op, { ...binding,
+    pin: { ...pin, implementationFingerprint: 'fixture-implementation-2' } }), 'unavailable');
+  assert.equal(applyTypedFixture({ ...op, required: 'yes' }, binding), 'invalid-operation');
+  assert.equal(session.bufferGeneration, 0);
+  assert.deepEqual(session.getBytes(), raw);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  assert.equal(applyTypedFixture(op, binding).effect, 'buffer-only');
+  assert.deepEqual(session.getBytes(), expected);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  assert.equal(session.save().status, 'saved');
+  assert.deepEqual(fs.readFileSync(doc), expected);
+  session.close();
 });
 
 test('PS-S01 actual Parser import matches declared exact version', () => {
