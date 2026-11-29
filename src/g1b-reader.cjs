@@ -269,6 +269,70 @@ function inspectFences(raw, { maxBytes = MAX_SOURCE_BYTES, frontmatter = 'unspec
   return result;
 }
 
+// Plan a single raw body patch against a caller-selected fence. This is
+// structural containment only; an external format/Role adapter must decide
+// whether the intended typed operation is legitimate. No writer is invoked.
+function planFenceBodyEdit(raw, {
+  sourceSha256, ordinal, expectedInfo, startByte, endByte, bytes, expectedBytes,
+  frontmatter = 'unspecified', maxBytes = MAX_SOURCE_BYTES
+} = {}) {
+  if (typeof sourceSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sourceSha256) ||
+      !Number.isSafeInteger(ordinal) || ordinal < 1 ||
+      typeof expectedInfo !== 'string' || !Buffer.isBuffer(bytes) ||
+      !Buffer.isBuffer(expectedBytes)) {
+    throw new ReaderError('invalid-fence-edit', 'Expected explicit source, fence and fragment');
+  }
+  const before = inspectFences(raw, { frontmatter, maxBytes });
+  if (before.sourceSha256 !== sourceSha256) {
+    throw new ReaderError('stale-fence-source', 'Source changed since fence selection');
+  }
+  const selected = before.fences[ordinal - 1];
+  if (before.status !== 'indexed' || !selected || selected.status !== 'mapped' ||
+      selected.info !== expectedInfo) {
+    throw new ReaderError('unmapped-fence', 'Fence is not mapped with the selected info string');
+  }
+  const span = selected.bodySpan;
+  if (!Number.isSafeInteger(startByte) || !Number.isSafeInteger(endByte) ||
+      startByte < span.startByte || endByte < startByte || endByte > span.endByte) {
+    throw new ReaderError('outside-fence-body', 'Patch must stay within the selected body');
+  }
+  if (!raw.subarray(startByte, endByte).equals(expectedBytes)) {
+    throw new ReaderError('fragment-mismatch', 'Selected fragment differs');
+  }
+  // Check both boundaries and replacement independently, not just the
+  // concatenated result, so a patch cannot bisect one UTF-8 scalar.
+  decodeStrict(raw.subarray(0, startByte));
+  decodeStrict(raw.subarray(startByte, endByte));
+  decodeStrict(raw.subarray(endByte));
+  decodeStrict(bytes);
+  const delta = bytes.length - (endByte - startByte);
+  if (raw.length + delta > maxBytes) {
+    throw new ReaderError('input-too-large', 'Edited Markdown exceeds byte limit');
+  }
+  const candidate = Buffer.concat([raw.subarray(0, startByte), bytes, raw.subarray(endByte)]);
+  const after = inspectFences(candidate, { frontmatter, maxBytes });
+  const remapped = after.fences[ordinal - 1];
+  if (after.status !== 'indexed' || after.fences.length !== before.fences.length ||
+      !remapped || remapped.status !== 'mapped' || remapped.info !== expectedInfo ||
+      remapped.blockSpan.startByte !== selected.blockSpan.startByte ||
+      remapped.blockSpan.endByte !== selected.blockSpan.endByte + delta ||
+      remapped.bodySpan.startByte !== span.startByte ||
+      remapped.bodySpan.endByte !== span.endByte + delta) {
+    throw new ReaderError('fence-boundary-changed', 'Patch changes the fence boundary');
+  }
+  return {
+    kind: 'sho-fence-body-patch-candidate',
+    sourceSha256,
+    frontmatter,
+    ordinal,
+    startByte, endByte,
+    expectedBytes: Buffer.from(expectedBytes),
+    bytes: Buffer.from(bytes),
+    effect: 'none-plan-only',
+    semanticRoleResolved: false
+  };
+}
+
 module.exports = {
-  inspectRaw, inspectFences, ReaderError, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES, GRAMMAR_SCOPE
+  inspectRaw, inspectFences, planFenceBodyEdit, ReaderError, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES, GRAMMAR_SCOPE
 };
