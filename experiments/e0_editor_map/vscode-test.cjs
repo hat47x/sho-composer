@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { openDocument } = require('../../src/g2-document.cjs');
-const { captureEditorSelection, applyEditorSelection, checkEditorDocumentBasis } = require('./vscode-adapter.cjs');
+const { captureEditorSelection, applyEditorSelection, captureEditorDocumentBasis, checkEditorDocumentBasis } = require('./vscode-adapter.cjs');
 
 async function run() {
   const vscode = require('vscode');
@@ -39,11 +39,14 @@ async function run() {
     editor.selections = [new vscode.Selection(0, 3, 0, 5), new vscode.Selection(0, 6, 0, 8)];
     assert.throws(() => captureEditorSelection(editor, session, { bomView: 'strip-one' }),
       { code: 'unsupported-editor-selection' });
+    const documentBasis = captureEditorDocumentBasis(editor, session, { bomView: 'strip-one' });
+    assert.equal(checkEditorDocumentBasis(editor, session, documentBasis), 'current');
+    assert.equal(Object.hasOwn(documentBasis, 'mapped'), false);
     editor.selection = new vscode.Selection(0, 6, 0, 8);
     const beforeNativeEdit = captureEditorSelection(editor, session, { bomView: 'strip-one' });
     let deliverDiagnostic;
     const pending = new Promise(resolve => { deliverDiagnostic = resolve; });
-    const diagnostic = pending.then(() => checkEditorDocumentBasis(editor, session, beforeNativeEdit));
+    const diagnostic = pending.then(() => checkEditorDocumentBasis(editor, session, documentBasis));
 
     // Real VS Code buffer mutation; not a simulated keyboard or IME event.
     assert.equal(await editor.edit(edit => edit.replace(
@@ -149,6 +152,7 @@ async function run() {
     const evidence = { probe: 'SHO-E0-V-selection-save-reopen', vscode: vscode.version,
       editorApiObserved: true, selectionChangedRefused: true,
       multiSelectionRefused: true, selectionIndependentDiagnostic: true,
+      documentDiagnosticCaptureWithMultipleSelections: true,
       nativeDirtyBufferRefused: true, nativeUndoVerified: true,
       oldCandidateAfterUndoRefused: true, lateDiagnosticAfterUndoRefused: true,
       editorTabClosedBeforeSave: true, documentDisposedBeforeSave, documentObjectReused,
