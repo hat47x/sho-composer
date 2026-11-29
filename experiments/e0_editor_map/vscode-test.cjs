@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { openDocument } = require('../../src/g2-document.cjs');
-const { captureEditorSelection, applyEditorSelection } = require('./vscode-adapter.cjs');
+const { captureEditorSelection, applyEditorSelection, checkEditorDocumentBasis } = require('./vscode-adapter.cjs');
 
 async function run() {
   const vscode = require('vscode');
@@ -33,8 +33,52 @@ async function run() {
     assert.throws(() => applyEditorSelection(editor, session, captured, 'yes'),
       { code: 'stale-editor-selection' });
     assert.equal(session.bufferGeneration, 0);
+    // Document-wide diagnostics survive mere selection movement, unlike a
+    // selected-fragment edit. They cannot survive a real document change.
+    assert.equal(checkEditorDocumentBasis(editor, session, captured), 'current');
+    editor.selections = [new vscode.Selection(0, 3, 0, 5), new vscode.Selection(0, 6, 0, 8)];
+    assert.throws(() => captureEditorSelection(editor, session, { bomView: 'strip-one' }),
+      { code: 'unsupported-editor-selection' });
     editor.selection = new vscode.Selection(0, 6, 0, 8);
+    const beforeNativeEdit = captureEditorSelection(editor, session, { bomView: 'strip-one' });
+    let deliverDiagnostic;
+    const pending = new Promise(resolve => { deliverDiagnostic = resolve; });
+    const diagnostic = pending.then(() => checkEditorDocumentBasis(editor, session, beforeNativeEdit));
+
+    // Real VS Code buffer mutation; not a simulated keyboard or IME event.
+    assert.equal(await editor.edit(edit => edit.replace(
+      new vscode.Range(0, 6, 0, 8), 'native')), true);
+    assert.equal(doc.getText(), '🐻 no native\r\n末尾');
+    assert.equal(doc.isDirty, true);
+    assert.ok(doc.version > beforeNativeEdit.version);
+    assert.equal(checkEditorDocumentBasis(editor, session, beforeNativeEdit), 'dirty');
+    assert.throws(() => captureEditorSelection(editor, session, { bomView: 'strip-one' }),
+      { code: 'editor-not-clean' });
+    assert.throws(() => applyEditorSelection(editor, session, beforeNativeEdit, 'yes'),
+      { code: 'editor-not-clean' });
+    assert.deepEqual(fs.readFileSync(filename), raw);
+    assert.deepEqual(session.getBytes(), raw);
+
+    const nativeEditVersion = doc.version;
+    await vscode.commands.executeCommand('undo');
+    const undoDeadline = Date.now() + 10000;
+    while ((doc.isDirty || doc.getText() !== '🐻 no no\r\n末尾') &&
+           Date.now() < undoDeadline) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(doc.getText(), '🐻 no no\r\n末尾');
+    assert.equal(doc.isDirty, false);
+    assert.ok(doc.version > nativeEditVersion);
+    editor.selection = new vscode.Selection(0, 6, 0, 8);
+    deliverDiagnostic();
+    assert.equal(await diagnostic, 'stale');
+    assert.throws(() => applyEditorSelection(editor, session, beforeNativeEdit, 'yes'),
+      { code: 'stale-editor-selection' });
+    assert.equal(session.bufferGeneration, 0);
+    assert.deepEqual(session.getBytes(), raw);
+    assert.deepEqual(fs.readFileSync(filename), raw);
     const selected = captureEditorSelection(editor, session, { bomView: 'strip-one' });
+    assert.equal(checkEditorDocumentBasis(editor, session, selected), 'current');
     assert.equal(applyEditorSelection(editor, session, selected, 'yes').effect, 'buffer-only');
     assert.deepEqual(session.getBytes(), expected);
     assert.deepEqual(fs.readFileSync(filename), raw);
@@ -104,6 +148,9 @@ async function run() {
     assert.deepEqual(fs.readFileSync(filename), expected);
     const evidence = { probe: 'SHO-E0-V-selection-save-reopen', vscode: vscode.version,
       editorApiObserved: true, selectionChangedRefused: true,
+      multiSelectionRefused: true, selectionIndependentDiagnostic: true,
+      nativeDirtyBufferRefused: true, nativeUndoVerified: true,
+      oldCandidateAfterUndoRefused: true, lateDiagnosticAfterUndoRefused: true,
       editorTabClosedBeforeSave: true, documentDisposedBeforeSave, documentObjectReused,
       diskUnchangedBeforeExplicitSave: true, writer: 'SHO DocumentSession',
       explicitSaveVerified: true, independentReadVerified: true,
