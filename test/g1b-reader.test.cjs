@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const {
-  inspectRaw, inspectFences, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES
+  inspectRaw, inspectFences, planFenceBodyEdit, PINNED_PARSER_VERSION, MAX_SOURCE_BYTES
 } = require('../src/g1b-reader.cjs');
 
 const fixtureDir = path.resolve(__dirname, '../plan/research/fixtures');
@@ -122,7 +122,7 @@ test('F06 explicitly selected metadata envelope isolates header and preserves or
   const { openDocument } = require('../src/g2-document.cjs');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-fence-header-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  const doc = path.join(tmp, 'concept.tei.md');
+  const doc = path.join(tmp, 'concept.md');
   const bom = Buffer.from([0xef, 0xbb, 0xbf]);
   const header = utf8('---\r\ntype: example\r\nunknown: |\r\n  ```tei-table\r\n  | no |\r\n  ```\r\n---\r\n');
   const opening = utf8('```tei-table\r\n');
@@ -183,6 +183,62 @@ test('F08 envelope location is not YAML validity or OKF conformance', () => {
   const empty = inspectFences(utf8('---\n---'), { frontmatter: 'envelope' });
   assert.equal(empty.frontmatter.status, 'envelope-located');
   assert.deepEqual(empty.fences, []);
+});
+
+test('F09 scoped patch candidate changes one body and consumes the existing session basis', t => {
+  const { openDocument } = require('../src/g2-document.cjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-fence-plan-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const doc = path.join(tmp, 'concept.md');
+  const prefix = utf8('---\r\ntype: example\r\n---\r\n```markdown\r\n| no |\r\n```\r\n\r\n```tei-table\r\n| ');
+  const suffix = utf8(' |\r\n```\r\n\r\n~~~unknown\nunfinished');
+  const raw = Buffer.concat([prefix, utf8('no'), suffix]);
+  const expected = Buffer.concat([prefix, utf8('yes'), suffix]);
+  fs.writeFileSync(doc, raw);
+  const session = openDocument({ path: doc });
+  const capture = session.captureEditBuffer();
+  const plan = planFenceBodyEdit(capture.bytes, {
+    sourceSha256: capture.basis.bufferSha256, frontmatter: 'envelope',
+    ordinal: 2, expectedInfo: 'tei-table', startByte: prefix.length,
+    endByte: prefix.length + 2, expectedBytes: utf8('no'), bytes: utf8('yes')
+  });
+  assert.equal(plan.effect, 'none-plan-only');
+  assert.equal(plan.semanticRoleResolved, false);
+  assert.deepEqual(session.getBytes(), raw);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  session.applyCapturedEdit({ ...plan, basis: capture.basis });
+  assert.deepEqual(session.getBytes(), expected);
+  assert.deepEqual(fs.readFileSync(doc), raw);
+  session.undo();
+  assert.deepEqual(session.getBytes(), raw);
+  assert.throws(() => session.applyCapturedEdit({ ...plan, basis: capture.basis }), { code: 'stale-edit-basis' });
+  session.redo();
+  assert.deepEqual(session.getBytes(), expected);
+  session.close();
+});
+
+test('F10 scoped patch rejects a different body, stale selection and delimiter injection', () => {
+  const prefix = utf8('---\ntype: example\n---\n```markdown\nno\n```\n\n```tei-table\n');
+  const body = utf8('no\n');
+  const suffix = utf8('```\n');
+  const raw = Buffer.concat([prefix, body, suffix]);
+  const args = {
+    sourceSha256: crypto.createHash('sha256').update(raw).digest('hex'),
+    frontmatter: 'envelope', ordinal: 2, expectedInfo: 'tei-table',
+    startByte: prefix.length, endByte: prefix.length + 2,
+    expectedBytes: utf8('no'), bytes: utf8('yes')
+  };
+  const exampleOffset = prefix.indexOf(utf8('no'));
+  assert.throws(() => planFenceBodyEdit(raw, { ...args, startByte: exampleOffset,
+    endByte: exampleOffset + 2 }), { code: 'outside-fence-body' });
+  assert.throws(() => planFenceBodyEdit(raw, { ...args, expectedInfo: 'markdown' }), { code: 'unmapped-fence' });
+  assert.throws(() => planFenceBodyEdit(raw, { ...args, sourceSha256: '0'.repeat(64) }), { code: 'stale-fence-source' });
+  assert.throws(() => planFenceBodyEdit(raw, { ...args, expectedBytes: utf8('xx') }), { code: 'fragment-mismatch' });
+  assert.throws(() => planFenceBodyEdit(raw, { ...args, bytes: utf8('```\nno') }), { code: 'fence-boundary-changed' });
+  assert.throws(() => planFenceBodyEdit(raw, { ...args, startByte: prefix.length + 2,
+    endByte: prefix.length + 3, expectedBytes: utf8('\n'), bytes: utf8('') }), { code: 'fence-boundary-changed' });
+  assert.throws(() => planFenceBodyEdit(raw, { ...args, bytes: Buffer.from([0xff]) }), { code: 'invalid-utf8' });
+  assert.deepEqual(raw, Buffer.concat([prefix, body, suffix]));
 });
 
 test('PS-S01 actual Parser import matches declared exact version', () => {
