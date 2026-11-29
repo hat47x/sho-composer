@@ -419,3 +419,26 @@ test('ET05 old exact byte span and digest cannot be reused after source change',
     endByte: mapped.endByte, expectedBytes: mapped.expectedBytes,
     replacementBytes: utf8('yes') }), { code: 'stale-base' });
 });
+
+test('ET06 same-byte sources produce the same plan; path identity is outside the planner', () => {
+  const rawA = utf8(teiBaseline);
+  const rawB = Buffer.from(rawA);
+  const a = planTeiCell(rawA, teiBaseline, 6).plan;
+  const b = planTeiCell(rawB, teiBaseline, 6).plan;
+  assert.deepEqual(a, b);
+  assert.equal(Object.hasOwn(a, 'path'), false);
+  assert.equal(Object.hasOwn(a, 'documentId'), false);
+  assert.equal(a.sourceRevision, 'unknown');
+});
+test('ET07 identical selected bytes do not imply identical planned document digest', () => {
+  const example = '```markdown\n' + teiOldRow + '```\n\n';
+  const view = example + teiBaseline;
+  const raw = utf8(view);
+  const wrong = planTeiCell(raw, view, 1).plan;
+  const intended = planTeiCell(raw, view, 10).plan;
+  const expected = utf8(example + teiExpected);
+  assert.equal(wrong.sourceSha256, intended.sourceSha256);
+  assert.notEqual(wrong.candidateSha256, sha256(expected));
+  assert.equal(intended.candidateSha256, sha256(expected));
+  assert.deepEqual(intended.candidateBytes, expected);
+});
