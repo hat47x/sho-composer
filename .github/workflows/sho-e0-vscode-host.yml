@@ -74,8 +74,11 @@ jobs:
             const r = JSON.parse(fs.readFileSync(process.env.SHO_E0_RECEIPT_PATH, "utf8"));
             assert.equal(r.vscode, process.env.VSCODE_TEST_VERSION);
             assert.equal(r.probe, "SHO-E0-V-selection-save-reopen");
-            for (const key of ["editorApiObserved","selectionChangedRefused","diskUnchangedBeforeExplicitSave","explicitSaveVerified","independentReadVerified","editorReopenVerified"]) assert.equal(r[key], true, key);
+            for (const key of ["editorApiObserved","selectionChangedRefused","editorTabClosedBeforeSave","diskUnchangedBeforeExplicitSave","explicitSaveVerified","independentReadVerified","editorReopenVerified"]) assert.equal(r[key], true, key);
             for (const key of ["nativeEditorSaveVerified","humanApprovalVerified","imeVerified"]) assert.equal(r[key], false, key);
+            assert.equal(typeof r.documentDisposedBeforeSave, "boolean");
+            assert.equal(typeof r.documentObjectReused, "boolean");
+            if (r.documentObjectReused) assert.equal(r.documentDisposedBeforeSave, false);
             assert.equal(r.writer, "SHO DocumentSession");
             console.log(JSON.stringify(r));
           '
