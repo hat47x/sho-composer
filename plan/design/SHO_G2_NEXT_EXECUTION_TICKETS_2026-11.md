@@ -191,6 +191,25 @@
 - 最初のTEI接続試験では同一文書内に説明用の表と明示的な構造定義の表を置く。実Readerが返す対象Role・意味ID・原文範囲から局所変更候補を作成し、対象外のbyte列の一致を別途確認する。正式なTEI Source受理は #4583 に委ねる。診断、変更候補、編集中の原文への反映、正式受理、業務DB更新を区別する。
 - 既定は明示保存のまま。実IME、未保存状態の双方向同期、製品WYSIWYG、実TEI Readerの接続は別途検証する。実験のclean-only制限を製品Editorの仕様に固定しない。
 
+#### C-02b TEIの一セル編集との接続試験（着手条件の具体化、未実行）
+
+2026-11-29のTEI側 [優先順位の正本](https://github.com/hat47x/tei-platform/blob/main/plan/NOW.md) と [Reference試験](https://github.com/hat47x/tei-platform/blob/main/reference/studio-authoring/stage-required-source-accept.mjs) を照合した。対象は [TEI #4583](https://github.com/hat47x/tei-platform/issues/4583) の一セルに揃える。Reference試験の `semantic/studio/inspection-response.tei.md` は隔離Workspace内の相対パスであり、TEIリポジトリのmain直下のファイルではない（直接取得は404）。実Workspaceの入手・版固定を先に行う。SHO独自の合成FenceをTEIの正式構文として扱わない。
+
+| 段階 | 入力と期待 | 検証境界 |
+| --- | --- | --- |
+| T01 原文・意味 | 固定WorkspaceのSource、`studio.inspection_response.snapshot_fingerprint`、`required=false`。Readerで認識した意味IDと原文の出現位置を照合する。 | Readerによる読取。行文字列の検索だけでは対象を確定しない。 |
+| T02 候補 | 既存 `set-attribute-required` の操作で `true` を提案し、`baseModelRevision` と対象IDを照合する。 | 既存Referenceの候補形式は参考。製品Hostの契約として固定しない。 |
+| T03 Preview | 既存Shared AcceptanceのPreviewで対象パス、置換前 `no`、置換後 `yes` を確認。Source Index等から一意の範囲と原byteを確定できる場合のみ、SHOの局所編集候補へ渡す。 | Previewは書込み権限ではない。範囲・版・Roleが不明なら編集を止める。 |
+| T04 原文保全 | 隔離したローカル編集バッファだけに局所変更。対象外byteが同一で、変更前後の元Workspaceの物理ファイルが不変。 | SHOのWriterをTEIの正式Acceptの代用にしない。 |
+| T05 失効 | 同じ文字列の説明表、同名別Source、移動済みSource、原文A→B→A、依存Operator変更、表示言語のみの変更を分ける。 | 対象・意味・世代の不一致は拒否。表示変更だけなら原文・履歴を不変に保つ。 |
+| T06 正式受理（別レーン） | 現在のWorkspace・意味ID・Source Index・Model Revision・Writer Grant・Review指紋を再解決し、正規Operationで受理して再読込。 | #4583が担当。製品Host未対応ならunsupported。結果不明時はOperation identityによる結果照会なしに再送しない。 |
+
+T01〜T05の最初の試行は読み取りとローカル候補に限定し、TEI側の実装を待つ必要がない範囲を先行する。ただし実Readerから必要な範囲情報を取得できない場合は、明示的な不足として記録し、文字列検索による迂回路を製品化しない。T06の正式受理やStage1→Stage2の生成成功、業務DB更新は別資格とする。
+
+他レーンとの整合：TEI #1127（標準OperationとNative SQL・個別コードの併存）、#2500（編集から更新への逆写像）、#2622（SmartDB）、#1551（型と表示）、LANSA GUI/DSL調査の方針に沿い、標準的な編集部品は既存契約から生成する。SHOで新しいDSL・独自型体系・依存Registry・第二Writerを増やさない。低スペックPCのソース編集は軽い経路として維持する。
+
+**実行停止線**：PR #54の f34077f5 はCI 8件失敗、実HostとE0-MAPの3ジョブログ取得は404。直近の正常HEAD a227cf95 以降の文書のみの差分でも全体失敗が起きており、原因は未確定。CIまたは独立環境で既存EV05〜EV07の回帰を確認するまでは、新規のAdapter実装を積み重ねず、この接続試験の準備と検証環境の復旧を優先する。
+
 ### C-03 執筆Benchmark（基線）
 
 - **目的**：冷起動/復帰、キー入力→表示p50/p95、IME破損・Undo逸脱、スクロール、メモリ/CPU、オフライン、参照クリック後遅延、保存後原byte、二製品文書同等性を**同一マシン・固定テキスト・固定Plugin構成**で測る。目標閾値は基線後にOwner決定（未測定のms値を性能証拠にしない）。
