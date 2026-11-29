@@ -1,0 +1,68 @@
+name: SHO E0-V real VS Code extension host (experimental)
+on:
+  pull_request:
+    paths:
+      - 'experiments/e0_editor_map/**'
+      - 'src/g2-document.cjs'
+      - 'src/g2-authorization.cjs'
+      - '.github/workflows/sho-e0-vscode-host.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  real-editor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VSCODE_VERSION: '1.144.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run existing exact mapping and adapter regressions
+        run: |
+          npm ci --ignore-scripts
+          node --test experiments/e0_editor_map/map.test.cjs
+      - name: Obtain fixed-version VS Code Linux x64
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sho-vscode"
+          curl --fail --location --retry 2 --max-time 180 \
+            "https://update.code.visualstudio.com/$VSCODE_VERSION/linux-x64/stable" \
+            -o "$RUNNER_TEMP/sho-vscode.tar.gz"
+          sha256sum "$RUNNER_TEMP/sho-vscode.tar.gz"
+          tar -xzf "$RUNNER_TEMP/sho-vscode.tar.gz" -C "$RUNNER_TEMP/sho-vscode" --strip-components=1
+          command -v xvfb-run
+          test -x "$RUNNER_TEMP/sho-vscode/code"
+      - name: Launch isolated real Extension Host and require a fresh receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe="$GITHUB_WORKSPACE/experiments/e0_editor_map"
+          profile=$(mktemp -d "$RUNNER_TEMP/sho-e0-profile.XXXXXX")
+          mkdir -p "$profile/user/User" "$profile/extensions"
+          cat > "$profile/user/User/settings.json" <<'EOF'
+          {"files.autoSave":"off","editor.formatOnSave":false,"telemetry.telemetryLevel":"off","update.mode":"none","extensions.autoCheckUpdates":false,"extensions.autoUpdate":false,"workbench.startupEditor":"none","security.workspace.trust.enabled":false}
+          EOF
+          export SHO_E0_RECEIPT_PATH="$profile/evidence.json"
+          export VSCODE_TEST_VERSION="$VSCODE_VERSION"
+          timeout 180s xvfb-run -a "$RUNNER_TEMP/sho-vscode/code" \
+            --user-data-dir "$profile/user" --extensions-dir "$profile/extensions" \
+            --disable-extensions --skip-welcome --skip-release-notes --disable-gpu \
+            --extensionDevelopmentPath="$probe" --extensionTestsPath="$probe/vscode-test.cjs"
+          test -f "$SHO_E0_RECEIPT_PATH"
+          node -e '
+            const assert = require("node:assert/strict");
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync(process.env.SHO_E0_RECEIPT_PATH, "utf8"));
+            assert.equal(r.vscode, process.env.VSCODE_TEST_VERSION);
+            assert.equal(r.probe, "SHO-E0-V-selection-save-reopen");
+            for (const key of ["editorApiObserved","selectionChangedRefused","diskUnchangedBeforeExplicitSave","explicitSaveVerified","independentReadVerified","editorReopenVerified"]) assert.equal(r[key], true, key);
+            for (const key of ["nativeEditorSaveVerified","humanApprovalVerified","imeVerified"]) assert.equal(r[key], false, key);
+            assert.equal(r.writer, "SHO DocumentSession");
+            console.log(JSON.stringify(r));
+          '
