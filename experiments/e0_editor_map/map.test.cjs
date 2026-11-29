@@ -326,3 +326,35 @@ test('EV06 document or selection changes during capture cannot produce a current
   assert.deepEqual(fs.readFileSync(f.filename), f.raw);
   f.session.close();
 });
+
+test('EV07 deferred consumers get independent captured bytes, never the live buffer', async t => {
+  const f = editorFixture(t);
+  const captured = captureEditorDocumentBasis(f.editor, f.session, { bomView: 'strip-one' });
+  const first = captured.getSourceBytes();
+  assert.deepEqual(first, f.raw);
+  assert.equal(require('node:crypto').createHash('sha256').update(first).digest('hex'),
+    captured.basis.bufferSha256);
+  first.fill(0);
+  assert.deepEqual(captured.getSourceBytes(), f.raw);
+  assert.deepEqual(f.session.getBytes(), f.raw);
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const result = pending.then(() => ({
+    input: captured.getSourceBytes(),
+    status: checkEditorDocumentBasis(f.editor, f.session, captured)
+  }));
+  f.session.spliceBytes({ startByte: 11, endByte: 13, bytes: utf8('yes'), expectedBytes: utf8('no') });
+  release();
+  const late = await result;
+  assert.deepEqual(late.input, f.raw);
+  assert.equal(late.status, 'dirty');
+  assert.deepEqual(f.session.getBytes(), Buffer.concat([
+    Buffer.from([0xef, 0xbb, 0xbf]), utf8('🐻 no yes\r\n末尾')
+  ]));
+  f.session.undo();
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, captured), 'stale');
+  assert.deepEqual(fs.readFileSync(f.filename), f.raw);
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, { ...captured, version: -1 }), 'invalid');
+  assert.equal(checkEditorDocumentBasis(f.editor, f.session, { ...captured, basis: {} }), 'invalid');
+  f.session.close();
+});
