@@ -53,7 +53,14 @@ function captureEditorDocumentBasis(editor, session, { bomView } = {}) {
     expectedSelectedText: '', bomView
   });
   assertDocumentStillCurrent(editor, session, observed);
-  return Object.freeze({ document: doc, version, uri, basis: captured.basis });
+  // Deferred work receives the exact captured input, not a later read of
+  // the live editor or session. Each consumer gets its own detached copy;
+  // mutating it cannot affect another consumer or the working document.
+  // This method is local-only, not a serialized request or permission.
+  return Object.freeze({
+    document: doc, version, uri, basis: captured.basis,
+    getSourceBytes: () => Buffer.from(captured.bytes)
+  });
 }
 
 function readEditor(editor, session, bomView) {
@@ -130,14 +137,16 @@ function applyEditorSelection(editor, session, captured, replacementText) {
 // not a plugin/Model/dependency freshness check or an IME observer.
 function checkEditorDocumentBasis(editor, session, captured) {
   if (!captured || !captured.document || !captured.basis ||
-      typeof captured.uri !== 'string' || !Number.isSafeInteger(captured.version)) {
+      typeof captured.uri !== 'string' || !Number.isSafeInteger(captured.version) ||
+      captured.version < 0) {
     return 'invalid';
   }
   const doc = editor && editor.document;
-  if (!doc || doc !== captured.document || doc.uri.toString() !== captured.uri) {
+  if (!doc || !doc.uri || doc !== captured.document || doc.uri.toString() !== captured.uri) {
     return 'stale';
   }
   const currency = session.checkEditBufferBasis(captured.basis);
+  if (currency === 'invalid') return 'invalid';
   if (doc.isClosed || currency === 'closed') return 'closed';
   if (doc.isDirty || session.isDirty()) return 'dirty';
   if (doc.version !== captured.version || currency !== 'current') return 'stale';
