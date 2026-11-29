@@ -358,3 +358,64 @@ test('EV07 deferred consumers get independent captured bytes, never the live buf
   assert.equal(checkEditorDocumentBasis(f.editor, f.session, { ...captured, basis: {} }), 'invalid');
   f.session.close();
 });
+
+// TEI stage-required-source-accept.test.mjs (blob b8757a48...) baseline.
+// A fixed regression copy, not a TEI parser or a live Reader response.
+const teiCellPrefix = [
+  '# Studio response', '',
+  '<!-- tei: data InspectionResponse in studio -->',
+  '| attribute | type | required | display |',
+  '| --- | --- | --- | --- |',
+  '| schemaVersion | std.text | yes | Schema |', ''
+].join('\n');
+const teiOldRow = '| snapshotFingerprint | std.text | no | Snapshot |\n';
+const teiNewRow = '| snapshotFingerprint | std.text | yes | Snapshot |\n';
+const teiBaseline = teiCellPrefix + teiOldRow;
+const teiExpected = teiCellPrefix + teiNewRow;
+function planTeiCell(raw, view, line, bomView = 'preserve') {
+  const mapped = mapEditorSelection(request(raw, view,
+    { line, character: 35 }, { line, character: 37 }, 'no', { bomView }));
+  const plan = planRawPatch({ sourceBytes: raw, baseSha256: mapped.sourceSha256,
+    startByte: mapped.startByte, endByte: mapped.endByte,
+    expectedBytes: mapped.expectedBytes, replacementBytes: utf8('yes') });
+  return { mapped, plan };
+}
+test('ET01 TEI reference baseline: one exact required cell is mapped and planned', () => {
+  const raw = utf8(teiBaseline);
+  const { mapped, plan } = planTeiCell(raw, teiBaseline, 6);
+  assert.deepEqual([mapped.startByte, mapped.endByte], [Buffer.byteLength(teiCellPrefix) + 35, Buffer.byteLength(teiCellPrefix) + 37]);
+  assert.deepEqual(plan.candidateBytes, utf8(teiExpected));
+  assert.deepEqual(raw, utf8(teiBaseline));
+  assert.equal(plan.effect, 'none-planner-only');
+});
+test('ET02 BOM CRLF and Japanese example: target and non-target bytes stay distinct', () => {
+  const example = '# 説明🐻\n\n```markdown\n' + teiOldRow + '```\n\n';
+  const view = (example + teiBaseline).replaceAll('\n', '\r\n');
+  const expected = (example + teiExpected).replaceAll('\n', '\r\n');
+  const raw = utf8('\ufeff' + view);
+  const { plan } = planTeiCell(raw, view, 12, 'strip-one');
+  assert.deepEqual(plan.candidateBytes, utf8('\ufeff' + expected));
+  assert.deepEqual(raw, utf8('\ufeff' + view));
+  assert.equal(plan.candidateBytes.subarray(0, 3).toString('hex'), 'efbbbf');
+});
+test('ET03 mapper alone does not distinguish an example from a definition', () => {
+  const example = '```markdown\n' + teiOldRow + '```\n\n';
+  const view = example + teiBaseline;
+  const { plan } = planTeiCell(utf8(view), view, 1);
+  // Deliberately demonstrate the limit: exact range is not a semantic Role.
+  assert.deepEqual(plan.candidateBytes, utf8('```markdown\n' + teiNewRow + '```\n\n' + teiBaseline));
+  assert.notDeepEqual(plan.candidateBytes, utf8(example + teiExpected));
+});
+test('ET04 normalized editor view cannot silently map CRLF TEI source', () => {
+  assert.throws(() => planTeiCell(utf8(teiBaseline.replaceAll('\n', '\r\n')), teiBaseline, 6),
+    { code: 'editor-source-diverged' });
+});
+test('ET05 old exact byte span and digest cannot be reused after source change', () => {
+  const raw = utf8(teiBaseline);
+  const { mapped } = planTeiCell(raw, teiBaseline, 6);
+  const changed = utf8(teiBaseline.replace('InspectionResponse', 'InspectionResult'));
+  assert.throws(() => planRawPatch({ sourceBytes: changed,
+    baseSha256: mapped.sourceSha256, startByte: mapped.startByte,
+    endByte: mapped.endByte, expectedBytes: mapped.expectedBytes,
+    replacementBytes: utf8('yes') }), { code: 'stale-base' });
+});
