@@ -89,4 +89,23 @@ function applyEditorSelection(editor, session, captured, replacementText) {
   });
 }
 
-module.exports = { captureEditorSelection, applyEditorSelection };
+// Read-only currency check for a deferred document-level result. Selection
+// movement alone is not a document edit. This is an experimental bridge,
+// not a plugin/Model/dependency freshness check or an IME observer.
+function checkEditorDocumentBasis(editor, session, captured) {
+  if (!captured || !captured.document || !captured.basis ||
+      typeof captured.uri !== 'string' || !Number.isSafeInteger(captured.version)) {
+    return 'invalid';
+  }
+  const doc = editor && editor.document;
+  if (!doc || doc !== captured.document || doc.uri.toString() !== captured.uri) {
+    return 'stale';
+  }
+  const currency = session.checkEditBufferBasis(captured.basis);
+  if (doc.isClosed || currency === 'closed') return 'closed';
+  if (doc.isDirty || session.isDirty()) return 'dirty';
+  if (doc.version !== captured.version || currency !== 'current') return 'stale';
+  return 'current';
+}
+
+module.exports = { captureEditorSelection, applyEditorSelection, checkEditorDocumentBasis };
