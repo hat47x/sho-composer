@@ -1,0 +1,92 @@
+'use strict';
+// C-01 experimental Editor adapter. No VS Code dependency in the headless
+// product; actual TextEditor objects are supplied by the optional probe.
+// The editor remains read-only here. A working-buffer edit is not a save.
+const path = require('node:path');
+const { mapEditorSelection, EditorMapError } = require('./map.cjs');
+
+function fail(code, message) { throw new EditorMapError(code, message); }
+function equalPosition(a, b) {
+  return a && b && a.line === b.line && a.character === b.character;
+}
+function readEditor(editor, session, bomView) {
+  const doc = editor && editor.document;
+  if (!doc || !doc.uri || doc.uri.scheme !== 'file' ||
+      typeof doc.uri.fsPath !== 'string' ||
+      path.resolve(doc.uri.fsPath) !== path.resolve(session.path)) {
+    fail('editor-source-identity-mismatch', 'Editor must name the session file');
+  }
+  if (doc.isClosed || doc.isDirty || session.isDirty()) {
+    fail('editor-not-clean', 'Only a clean editor and clean session are supported by C-01');
+  }
+  if (!Number.isSafeInteger(doc.version) || doc.version < 0) {
+    fail('invalid-editor-version', 'Editor version is required');
+  }
+  if (!Array.isArray(editor.selections) || editor.selections.length !== 1 ||
+      !editor.selection || !equalPosition(editor.selections[0].start, editor.selection.start) ||
+      !equalPosition(editor.selections[0].end, editor.selection.end)) {
+    fail('unsupported-editor-selection', 'Exactly one explicit selection is required');
+  }
+  const version = doc.version;
+  const selection = editor.selection;
+  const captured = session.captureEditBuffer();
+  const mapped = mapEditorSelection({
+    sourceBytes: captured.bytes, sourceSha256: captured.basis.bufferSha256,
+    editorText: doc.getText(), start: selection.start, end: selection.end,
+    expectedSelectedText: doc.getText(selection), bomView
+  });
+  for (const [position, offset] of [[selection.start, mapped.startUtf16],
+                                   [selection.end, mapped.endUtf16]]) {
+    if (doc.offsetAt(position) !== offset || !equalPosition(doc.positionAt(offset), position)) {
+      fail('editor-position-roundtrip-mismatch', 'Editor position mapping differs from exact mapping');
+    }
+  }
+  if (doc.version !== version || doc.isDirty || doc.isClosed ||
+      session.checkEditBufferBasis(captured.basis) !== 'current') {
+    fail('stale-editor-selection', 'Editor or session changed during capture');
+  }
+  return {
+    document: doc, version, uri: doc.uri.toString(), basis: captured.basis,
+    start: { line: selection.start.line, character: selection.start.character },
+    end: { line: selection.end.line, character: selection.end.character },
+    mapped
+  };
+}
+
+function captureEditorSelection(editor, session, { bomView } = {}) {
+  if (bomView !== 'preserve' && bomView !== 'strip-one') {
+    fail('invalid-bom-profile', 'Explicit editor BOM view required');
+  }
+  const observed = readEditor(editor, session, bomView);
+  return Object.freeze({
+    ...observed, start: Object.freeze(observed.start), end: Object.freeze(observed.end),
+    mapped: Object.freeze(observed.mapped)
+  });
+}
+
+// The preview/approval belongs to the caller. Re-observe the same live
+// Editor and the same session immediately before touching the buffer.
+// Never invoke this from an automatic Editor event.
+function applyEditorSelection(editor, session, captured, replacementText) {
+  if (!captured || !captured.mapped || !captured.basis ||
+      session.checkEditBufferBasis(captured.basis) !== 'current') {
+    fail('stale-editor-selection', 'Captured session basis is no longer current');
+  }
+  const now = readEditor(editor, session, captured.mapped.bomView);
+  if (now.document !== captured.document || now.version !== captured.version ||
+      now.uri !== captured.uri ||
+      !equalPosition(now.start, captured.start) || !equalPosition(now.end, captured.end) ||
+      now.mapped.startByte !== captured.mapped.startByte ||
+      now.mapped.endByte !== captured.mapped.endByte ||
+      !now.mapped.expectedBytes.equals(captured.mapped.expectedBytes)) {
+    fail('stale-editor-selection', 'Editor selection or version changed after capture');
+  }
+  // Reuse the exact text entry (including lossless UTF-8 validation) and
+  // its common history. No independent byte conversion or writer.
+  return session.splice({
+    startUtf16: now.mapped.startUtf16, endUtf16: now.mapped.endUtf16,
+    bomView: now.mapped.bomView, text: replacementText
+  });
+}
+
+module.exports = { captureEditorSelection, applyEditorSelection };
