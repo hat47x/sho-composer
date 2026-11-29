@@ -29,7 +29,7 @@ jobs:
       - name: Run existing exact mapping and adapter regressions
         run: |
           npm ci --ignore-scripts
-          node --test experiments/e0_editor_map/map.test.cjs
+          node --test experiments/e0_editor_map/map.test.cjs experiments/e0_editor_map/receipt.test.cjs
       - name: Obtain fixed-version VS Code Linux x64
         shell: bash
         run: |
@@ -69,16 +69,9 @@ jobs:
             --extensionDevelopmentPath="$probe" --extensionTestsPath="$probe/vscode-test.cjs"
           test -f "$SHO_E0_RECEIPT_PATH"
           node -e '
-            const assert = require("node:assert/strict");
             const fs = require("node:fs");
+            const { validateReceipt } = require("./experiments/e0_editor_map/receipt.cjs");
             const r = JSON.parse(fs.readFileSync(process.env.SHO_E0_RECEIPT_PATH, "utf8"));
-            assert.equal(r.vscode, process.env.VSCODE_TEST_VERSION);
-            assert.equal(r.probe, "SHO-E0-V-selection-save-reopen");
-            for (const key of ["editorApiObserved","selectionChangedRefused","multiSelectionRefused","selectionIndependentDiagnostic","nativeDirtyBufferRefused","nativeUndoVerified","oldCandidateAfterUndoRefused","lateDiagnosticAfterUndoRefused","editorTabClosedBeforeSave","diskUnchangedBeforeExplicitSave","explicitSaveVerified","independentReadVerified","editorReopenVerified"]) assert.equal(r[key], true, key);
-            for (const key of ["nativeEditorSaveVerified","humanApprovalVerified","imeVerified"]) assert.equal(r[key], false, key);
-            assert.equal(typeof r.documentDisposedBeforeSave, "boolean");
-            assert.equal(typeof r.documentObjectReused, "boolean");
-            if (r.documentObjectReused) assert.equal(r.documentDisposedBeforeSave, false);
-            assert.equal(r.writer, "SHO DocumentSession");
+            validateReceipt(r, process.env.VSCODE_TEST_VERSION);
             console.log(JSON.stringify(r));
           '
