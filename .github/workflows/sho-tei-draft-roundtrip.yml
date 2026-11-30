@@ -33,6 +33,9 @@ on:
     paths:
       - .github/workflows/sho-tei-draft-roundtrip.yml
       - scripts/tei-sho-draft-roundtrip-p0.cjs
+      - scripts/tei-sho-required-preview-p0.cjs
+      - experiments/e0_editor_map/map.cjs
+      - experiments/g2_byte_patch/plan.cjs
       - bin/sho-doc.cjs
       - src/document-draft.cjs
       - src/g2-document.cjs
@@ -43,6 +46,9 @@ on:
     paths:
       - .github/workflows/sho-tei-draft-roundtrip.yml
       - scripts/tei-sho-draft-roundtrip-p0.cjs
+      - scripts/tei-sho-required-preview-p0.cjs
+      - experiments/e0_editor_map/map.cjs
+      - experiments/g2_byte_patch/plan.cjs
       - bin/sho-doc.cjs
       - src/document-draft.cjs
       - src/g2-document.cjs
@@ -62,6 +68,8 @@ env:
   # receipt from the new pair before moving it. Never follow "latest" implicitly.
   TEI_PIN: '9482b85adbbe1273a94708eb27994116af1b4fad'
   TEI_REPO: 'hat47x/tei-platform'
+  # Independent newer pin for read-only required-cell Preview; preserve the draft pin.
+  TEI_CELL_PIN: '7ec3c9377f5c82b743a85d73a8fb8ffd066a4cd5'
 
 jobs:
   round-trip:
@@ -158,4 +166,33 @@ jobs:
           name: sho-tei-draft-roundtrip
           path: ${{ steps.roundtrip.outputs.receipt }}
           if-no-files-found: warn
+          retention-days: 7
+
+      - name: Compare real TEI required-cell Preview with SHO local edit
+        shell: bash
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          cell="${RUNNER_TEMP:?}/tei-cell-pinned"
+          git -C "$tei" fetch --quiet --no-tags origin "$TEI_CELL_PIN"
+          git -C "$tei" worktree add --quiet --detach "$cell" "$TEI_CELL_PIN"
+          test "$(git -C "$cell" rev-parse HEAD)" = "$TEI_CELL_PIN"
+          node scripts/tei-sho-required-preview-p0.cjs "$cell" > "$RUNNER_TEMP/required-preview-receipt.json"
+          cat "$RUNNER_TEMP/required-preview-receipt.json"
+          node -e '
+            const assert = require("node:assert/strict");
+            const r = require(process.env.RUNNER_TEMP + "/required-preview-receipt.json");
+            assert.equal(r.kind, "sho-tei-required-preview-p0");
+            assert.equal(r.teiHead, process.env.TEI_CELL_PIN);
+            assert.equal(r.shoHead, process.env.GITHUB_SHA);
+            for (const key of ["wrongPositionRejectedByDigest","localUndoInvalidatesOldBasis","workspaceUnchanged"]) assert.equal(r[key], true, key);
+            for (const key of ["teiCellRangeReceived","formalAcceptCalled","sourceWriteAuthorized","productHostIntegrated"]) assert.equal(r[key], false, key);
+          '
+      - name: Upload the required-cell comparison receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sho-tei-required-preview
+          path: ${{ runner.temp }}/required-preview-receipt.json
+          if-no-files-found: error
           retention-days: 7
