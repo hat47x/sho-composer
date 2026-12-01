@@ -93,6 +93,10 @@ function main() {
     session.undo();
     assert.deepEqual(session.getBytes(),before);
     assert.equal(session.checkEditBufferBasis(captured.basis),'stale');
+    assert.throws(() => session.applyCapturedEdit({basis:captured.basis,startByte:p.Start,endByte:p.End,
+      expectedBytes:Buffer.from(p.Before),bytes:Buffer.from(p.After)}),
+      error => error.code === 'stale-edit-basis');
+    assert.deepEqual(session.getBytes(),before);
     session.redo();
     assert.deepEqual(session.getBytes(),expected);
     session.undo();
@@ -108,7 +112,7 @@ function main() {
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
       teiCellRangeReceived:true,localUndoRedoVerified:true,
-      localUndoInvalidatesOldBasis:true,workspaceUnchanged:true,
+      localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
   } finally {
