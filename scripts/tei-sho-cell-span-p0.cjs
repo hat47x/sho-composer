@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+'use strict';
+// Test-only integration. Overlay adds a Go test to the pinned TEI package;
+// it does not install a product bridge, authorize a write, or modify TEI.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { openDocument } = require('../src/g2-document.cjs');
+const TEI_PIN = '7c4d336ec8ed9684a80b04474d2a3b3dfa56df98';
+const sourceRel = 'semantic/inspection-response.tei.md';
+const attribute = 'studio.inspection_response.snapshot_fingerprint';
+const lines = [
+  '# 編集対象ではない no', '',
+  '<!-- tei: data InspectionResponse in studio -->',
+  '| attribute | type | required | display |',
+  '| --- | --- | --- | --- |',
+  '| schemaVersion | std.text | yes | Schema |',
+  '| snapshotFingerprint | std.text | no | Snapshot |'
+];
+const before = Buffer.from(lines.join('\r\n') + '\r\n');
+const expected = Buffer.from([...lines.slice(0, 6),
+  '| snapshotFingerprint | std.text | yes | Snapshot |'].join('\r\n') + '\r\n');
+const digest = b => 'sha256:' + createHash('sha256').update(b).digest('hex');
+function run(command, args, cwd, env = process.env) {
+  const p = spawnSync(command, args, {cwd, env, encoding:'utf8',
+    timeout:300000, maxBuffer:32*1024*1024, windowsHide:true});
+  if (p.error || p.status !== 0) throw Error(command + ' failed: ' +
+    String(p.error || (p.stdout + p.stderr)).slice(-4000));
+  return p.stdout;
+}
+const goTest = [
+  'package operations',
+  'import ("encoding/json"; "os"; "testing"; "tei/internal/sourceindex")',
+  'func TestSHOExternalCellSpan(t *testing.T) {',
+  ' root := os.Getenv("SHO_TEST_ROOT")',
+  ' subject := sourceindex.Subject{Kind:"semantic-data",ID:"studio.inspection_response"}',
+  ' initial, err := InspectSubject(root, subject); if err != nil { t.Fatal(err) }',
+  ' p, err := PlanRequiredCellAtSnapshot(root, subject.ID, "studio.inspection_response.snapshot_fingerprint", initial.SnapshotFingerprint, true); if err != nil { t.Fatal(err) }',
+  ' raw, err := json.Marshal(struct { Path string; AttributeID string; Snapshot string; ModelRevision string; Start int; End int; Before string; After string; BeforeFingerprint string; AfterFingerprint string; Result []byte }{p.Path,p.AttributeID,p.Inspection.SnapshotFingerprint,p.ModelRevision,p.Plan.Start,p.Plan.End,p.Plan.Before,p.Plan.After,p.Plan.BeforeFingerprint,p.Plan.AfterFingerprint,p.Plan.ResultBytes()}); if err != nil { t.Fatal(err) }',
+  ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }',
+  '}'
+].join('\n');
+function main() {
+  assert.equal(process.argv.length,3,'Usage: node script <absolute TEI checkout>');
+  assert.ok(path.isAbsolute(process.argv[2]));
+  const tei = fs.realpathSync(process.argv[2]);
+  assert.equal(run('git',['rev-parse','HEAD'],tei).trim(),TEI_PIN);
+  const status = () => run('git',['status','--porcelain','--untracked-files=all'],tei);
+  assert.equal(status(),'');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(),'sho-tei-cell-span-'));
+  let session;
+  try {
+    const root = path.join(tmp,'workspace');
+    const source = path.join(root,sourceRel);
+    fs.mkdirSync(path.dirname(source),{recursive:true});
+    fs.writeFileSync(source,before);
+    const manifest = 'workspace: studio_preview\nformatVersion: 1\nsources:\n  - semantic\nlanguages:\n  - tei.authoring/v1\n';
+    const manifestPath = path.join(root,'tei.workspace.yaml');
+    fs.writeFileSync(manifestPath,manifest);
+    const helper = path.join(tmp,'helper.go');
+    const overlay = path.join(tmp,'overlay.json');
+    const receipt = path.join(tmp,'plan.json');
+    fs.writeFileSync(helper,goTest);
+    const virtual = path.join(tei,'internal/operations/zz_sho_external_cell_span_test.go');
+    assert.equal(fs.existsSync(virtual),false);
+    fs.writeFileSync(overlay,JSON.stringify({Replace:{[virtual]:helper}}));
+    // vet is disabled only for the virtual test file; standard TEI CI remains independent.
+    run('go',['test','-vet=off','-count=1','-overlay='+overlay,'-run','^TestSHOExternalCellSpan$','./internal/operations'],tei,
+      {...process.env,SHO_TEST_ROOT:root,SHO_TEST_RECEIPT:receipt});
+    const p = JSON.parse(fs.readFileSync(receipt,'utf8'));
+    assert.equal(p.Path,sourceRel);
+    assert.equal(p.AttributeID,attribute);
+    for (const key of ['Snapshot','ModelRevision']) assert.match(p[key],/^sha256:[0-9a-f]{64}$/);
+    assert.equal(before.length,249);
+    assert.equal(p.Start,232);
+    assert.equal(p.End,234);
+    assert.equal(p.Before,'no');
+    assert.equal(p.After,'yes');
+    assert.equal(p.BeforeFingerprint,digest(before));
+    assert.equal(p.AfterFingerprint,digest(expected));
+    assert.deepEqual(Buffer.from(p.Result,'base64'),expected);
+    // Actual TEI range is the input to the SHO edit, not the oracle above.
+    session = openDocument({path:source,authorizedRoot:root,requireAuthorizedRoot:true});
+    const captured = session.captureEditBuffer();
+    assert.deepEqual(captured.bytes,before);
+    session.applyCapturedEdit({basis:captured.basis,startByte:p.Start,endByte:p.End,
+      expectedBytes:Buffer.from(p.Before),bytes:Buffer.from(p.After)});
+    assert.deepEqual(session.getBytes(),expected);
+    assert.equal(digest(session.getBytes()),p.AfterFingerprint);
+    session.undo();
+    assert.deepEqual(session.getBytes(),before);
+    assert.equal(session.checkEditBufferBasis(captured.basis),'stale');
+    session.redo();
+    assert.deepEqual(session.getBytes(),expected);
+    session.undo();
+    assert.deepEqual(session.getBytes(),before);
+    assert.deepEqual(fs.readFileSync(source),before);
+    assert.equal(fs.readFileSync(manifestPath,'utf8'),manifest);
+    assert.deepEqual(fs.readdirSync(root).sort(),['semantic','tei.workspace.yaml']);
+    assert.deepEqual(fs.readdirSync(path.dirname(source)),['inspection-response.tei.md']);
+    assert.equal(status(),'');
+    console.log(JSON.stringify({
+      kind:'sho-tei-cell-span-p0',teiHead:TEI_PIN,
+      shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
+      source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
+      beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
+      teiCellRangeReceived:true,localUndoRedoVerified:true,
+      localUndoInvalidatesOldBasis:true,workspaceUnchanged:true,
+      formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
+    },null,2));
+  } finally {
+    if (session) session.close();
+    fs.rmSync(tmp,{recursive:true,force:true});
+  }
+}
+main();
