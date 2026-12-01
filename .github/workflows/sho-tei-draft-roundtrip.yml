@@ -34,6 +34,7 @@ on:
       - .github/workflows/sho-tei-draft-roundtrip.yml
       - scripts/tei-sho-draft-roundtrip-p0.cjs
       - scripts/tei-sho-required-preview-p0.cjs
+      - scripts/tei-sho-cell-span-p0.cjs
       - experiments/e0_editor_map/map.cjs
       - experiments/g2_byte_patch/plan.cjs
       - bin/sho-doc.cjs
@@ -47,6 +48,7 @@ on:
       - .github/workflows/sho-tei-draft-roundtrip.yml
       - scripts/tei-sho-draft-roundtrip-p0.cjs
       - scripts/tei-sho-required-preview-p0.cjs
+      - scripts/tei-sho-cell-span-p0.cjs
       - experiments/e0_editor_map/map.cjs
       - experiments/g2_byte_patch/plan.cjs
       - bin/sho-doc.cjs
@@ -70,6 +72,8 @@ env:
   TEI_REPO: 'hat47x/tei-platform'
   # Independent newer pin for read-only required-cell Preview; preserve the draft pin.
   TEI_CELL_PIN: '7ec3c9377f5c82b743a85d73a8fb8ffd066a4cd5'
+  # Separate pin for the merged #6477 read-only Go operation.
+  TEI_SPAN_PIN: '7c4d336ec8ed9684a80b04474d2a3b3dfa56df98'
 
 jobs:
   round-trip:
@@ -194,5 +198,36 @@ jobs:
         with:
           name: sho-tei-required-preview
           path: ${{ runner.temp }}/required-preview-receipt.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Consume actual TEI cell range in the SHO edit session
+        shell: bash
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          span="${RUNNER_TEMP:?}/tei-span-pinned"
+          git -C "$tei" fetch --quiet --no-tags origin "$TEI_SPAN_PIN"
+          git -C "$tei" worktree add --quiet --detach "$span" "$TEI_SPAN_PIN"
+          test "$(git -C "$span" rev-parse HEAD)" = "$TEI_SPAN_PIN"
+          node scripts/tei-sho-cell-span-p0.cjs "$span" > "$RUNNER_TEMP/cell-span-receipt.json"
+          cat "$RUNNER_TEMP/cell-span-receipt.json"
+          node -e '
+            const assert = require("node:assert/strict");
+            const r = require(process.env.RUNNER_TEMP + "/cell-span-receipt.json");
+            assert.equal(r.kind, "sho-tei-cell-span-p0");
+            assert.equal(r.teiHead, process.env.TEI_SPAN_PIN);
+            assert.equal(r.shoHead, process.env.GITHUB_SHA);
+            assert.equal(r.startByte, 232);
+            assert.equal(r.endByte, 234);
+            for (const key of ["teiCellRangeReceived","localUndoRedoVerified","localUndoInvalidatesOldBasis","workspaceUnchanged"]) assert.equal(r[key], true, key);
+            for (const key of ["formalAcceptCalled","sourceWriteAuthorized","productHostIntegrated"]) assert.equal(r[key], false, key);
+          '
+      - name: Upload the actual cell-range comparison receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sho-tei-cell-span
+          path: ${{ runner.temp }}/cell-span-receipt.json
           if-no-files-found: error
           retention-days: 7
