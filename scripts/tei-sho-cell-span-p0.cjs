@@ -33,13 +33,17 @@ function run(command, args, cwd, env = process.env) {
 }
 const goTest = [
   'package operations',
-  'import ("encoding/json"; "os"; "testing"; "tei/internal/sourceindex")',
+  'import ("encoding/json"; "os"; "testing"; "tei/internal/sourceindex"; "tei/internal/workspace"; "tei/internal/semantic")',
   'func TestSHOExternalCellSpan(t *testing.T) {',
   ' root := os.Getenv("SHO_TEST_ROOT")',
   ' subject := sourceindex.Subject{Kind:"semantic-data",ID:"studio.inspection_response"}',
   ' initial, err := InspectSubject(root, subject); if err != nil { t.Fatal(err) }',
   ' p, err := PlanRequiredCellAtSnapshot(root, subject.ID, "studio.inspection_response.snapshot_fingerprint", initial.SnapshotFingerprint, true); if err != nil { t.Fatal(err) }',
-  ' raw, err := json.Marshal(struct { Path string; AttributeID string; Snapshot string; ModelRevision string; Start int; End int; Before string; After string; BeforeFingerprint string; AfterFingerprint string; Result []byte }{p.Path,p.AttributeID,p.Inspection.SnapshotFingerprint,p.ModelRevision,p.Plan.Start,p.Plan.End,p.Plan.Before,p.Plan.After,p.Plan.BeforeFingerprint,p.Plan.AfterFingerprint,p.Plan.ResultBytes()}); if err != nil { t.Fatal(err) }',
+  ' loaded, err := workspace.Load(root); if err != nil { t.Fatal(err) }',
+  ' canonical, err := inspectCanonical(loaded.World, subject); if err != nil { t.Fatal(err) }',
+  ' var data semantic.Data; if err := json.Unmarshal(canonical, &data); err != nil { t.Fatal(err) }',
+  ' fields := map[string]bool{}; for _, a := range data.Attributes { if _, exists := fields[string(a.ID)]; exists { t.Fatal("duplicate attribute") }; fields[string(a.ID)] = a.Required }',
+  ' raw, err := json.Marshal(struct { Fields map[string]bool; Path string; AttributeID string; Snapshot string; ModelRevision string; Start int; End int; Before string; After string; BeforeFingerprint string; AfterFingerprint string; Result []byte }{fields,p.Path,p.AttributeID,p.Inspection.SnapshotFingerprint,p.ModelRevision,p.Plan.Start,p.Plan.End,p.Plan.Before,p.Plan.After,p.Plan.BeforeFingerprint,p.Plan.AfterFingerprint,p.Plan.ResultBytes()}); if err != nil { t.Fatal(err) }',
   ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }',
   '}'
 ].join('\n');
@@ -82,6 +86,22 @@ function main() {
     assert.equal(p.BeforeFingerprint,digest(before));
     assert.equal(p.AfterFingerprint,digest(expected));
     assert.deepEqual(Buffer.from(p.Result,'base64'),expected);
+    // Test-only projection of the attribute-definition Required property,
+    // not of the business attribute value. No new semantic parser.
+    const controls = Object.entries(p.Fields).map(([id,value]) => {
+      assert.equal(typeof value,'boolean');
+      return Object.freeze({attributeId:id,property:'required',kind:'checkbox',value});
+    });
+    assert.equal(controls.length,2);
+    const select = rows => rows.find(row => row.attributeId === attribute);
+    const form = select(controls);
+    const table = select([...controls].reverse());
+    assert.deepEqual(form,{attributeId:attribute,property:'required',kind:'checkbox',value:false});
+    assert.equal(form,table);
+    assert.equal(controls.find(row => row.attributeId !== attribute).value,true);
+    assert.equal(p.AttributeID,form.attributeId);
+    assert.equal(p.Before,form.value ? 'yes' : 'no');
+    assert.equal(p.After,!form.value ? 'yes' : 'no');
     // Actual TEI range is the input to the SHO edit, not the oracle above.
     session = openDocument({path:source,authorizedRoot:root,requireAuthorizedRoot:true});
     const captured = session.captureEditBuffer();
@@ -111,7 +131,7 @@ function main() {
       shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
-      teiCellRangeReceived:true,localUndoRedoVerified:true,
+      teiCellRangeReceived:true,requiredControlProjectionVerified:true,localUndoRedoVerified:true,
       localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
