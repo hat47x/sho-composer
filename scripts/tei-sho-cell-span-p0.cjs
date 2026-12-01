@@ -92,14 +92,21 @@ function main() {
     assert.equal(controls.length,2);
     const select = rows => rows.find(row => row.attributeId === attribute);
     const form = select(controls);
-    const table = select([...controls].reverse());
+    // Independently materialize the table projection; shared object identity
+    // must not be the reason the two editing inputs agree.
+    const table = select(Object.entries(observed.Fields).reverse().map(([id,value]) =>
+      Object.freeze({attributeId:id,property:'required',kind:'checkbox',value})));
     assert.deepEqual(form,{attributeId:attribute,property:'required',kind:'checkbox',value:false});
-    assert.equal(form,table);
+    assert.notEqual(form,table);
+    assert.deepEqual(form,table);
     assert.equal(controls.find(row => row.attributeId !== attribute).value,true);
     // The selected control now drives the real planner, rather than merely
     // being compared with a precomputed plan.
     const p = invoke({SHO_TEST_MODE:'plan',SHO_TEST_ATTRIBUTE:form.attributeId,
       SHO_TEST_REQUIRED:JSON.stringify(!form.value),SHO_TEST_SNAPSHOT:observed.Snapshot});
+    const tablePlan = invoke({SHO_TEST_MODE:'plan',SHO_TEST_ATTRIBUTE:table.attributeId,
+      SHO_TEST_REQUIRED:JSON.stringify(!table.value),SHO_TEST_SNAPSHOT:observed.Snapshot});
+    assert.deepEqual(tablePlan,p);
     assert.equal(p.Snapshot,observed.Snapshot);
     assert.equal(p.Path,sourceRel);
     assert.equal(p.AttributeID,attribute);
