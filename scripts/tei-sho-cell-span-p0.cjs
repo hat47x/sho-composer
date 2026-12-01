@@ -38,12 +38,16 @@ const goTest = [
   ' root := os.Getenv("SHO_TEST_ROOT")',
   ' subject := sourceindex.Subject{Kind:"semantic-data",ID:"studio.inspection_response"}',
   ' initial, err := InspectSubject(root, subject); if err != nil { t.Fatal(err) }',
-  ' p, err := PlanRequiredCellAtSnapshot(root, subject.ID, "studio.inspection_response.snapshot_fingerprint", initial.SnapshotFingerprint, true); if err != nil { t.Fatal(err) }',
+  ' if os.Getenv("SHO_TEST_MODE") == "read" {',
   ' loaded, err := workspace.Load(root); if err != nil { t.Fatal(err) }',
   ' canonical, err := inspectCanonical(loaded.World, subject); if err != nil { t.Fatal(err) }',
   ' var data semantic.Data; if err := json.Unmarshal(canonical, &data); err != nil { t.Fatal(err) }',
   ' fields := map[string]bool{}; for _, a := range data.Attributes { if _, exists := fields[string(a.ID)]; exists { t.Fatal("duplicate attribute") }; fields[string(a.ID)] = a.Required }',
-  ' raw, err := json.Marshal(struct { Fields map[string]bool; Path string; AttributeID string; Snapshot string; ModelRevision string; Start int; End int; Before string; After string; BeforeFingerprint string; AfterFingerprint string; Result []byte }{fields,p.Path,p.AttributeID,p.Inspection.SnapshotFingerprint,p.ModelRevision,p.Plan.Start,p.Plan.End,p.Plan.Before,p.Plan.After,p.Plan.BeforeFingerprint,p.Plan.AfterFingerprint,p.Plan.ResultBytes()}); if err != nil { t.Fatal(err) }',
+  ' raw, err := json.Marshal(struct { Fields map[string]bool; Snapshot string }{fields,initial.SnapshotFingerprint}); if err != nil { t.Fatal(err) }',
+  ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }; return }',
+  ' var required bool; if err := json.Unmarshal([]byte(os.Getenv("SHO_TEST_REQUIRED")), &required); err != nil { t.Fatal(err) }',
+  ' p, err := PlanRequiredCellAtSnapshot(root, subject.ID, os.Getenv("SHO_TEST_ATTRIBUTE"), os.Getenv("SHO_TEST_SNAPSHOT"), required); if err != nil { t.Fatal(err) }',
+  ' raw, err := json.Marshal(struct { Path string; AttributeID string; Snapshot string; ModelRevision string; Start int; End int; Before string; After string; BeforeFingerprint string; AfterFingerprint string; Result []byte }{p.Path,p.AttributeID,p.Inspection.SnapshotFingerprint,p.ModelRevision,p.Plan.Start,p.Plan.End,p.Plan.Before,p.Plan.After,p.Plan.BeforeFingerprint,p.Plan.AfterFingerprint,p.Plan.ResultBytes()}); if err != nil { t.Fatal(err) }',
   ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }',
   '}'
 ].join('\n');
@@ -72,9 +76,31 @@ function main() {
     assert.equal(fs.existsSync(virtual),false);
     fs.writeFileSync(overlay,JSON.stringify({Replace:{[virtual]:helper}}));
     // vet is disabled only for the virtual test file; standard TEI CI remains independent.
-    run('go',['test','-vet=off','-count=1','-overlay='+overlay,'-run','^TestSHOExternalCellSpan$','./internal/operations'],tei,
-      {...process.env,SHO_TEST_ROOT:root,SHO_TEST_RECEIPT:receipt});
-    const p = JSON.parse(fs.readFileSync(receipt,'utf8'));
+    const invoke = args => {
+      fs.rmSync(receipt,{force:true});
+      run('go',['test','-vet=off','-count=1','-overlay='+overlay,'-run','^TestSHOExternalCellSpan$','./internal/operations'],tei,
+        {...process.env,SHO_TEST_ROOT:root,SHO_TEST_RECEIPT:receipt,...args});
+      return JSON.parse(fs.readFileSync(receipt,'utf8'));
+    };
+    const observed = invoke({SHO_TEST_MODE:'read'});
+    // Test-only projection of the attribute-definition Required property,
+    // not of the business attribute value. No new semantic parser.
+    const controls = Object.entries(observed.Fields).map(([id,value]) => {
+      assert.equal(typeof value,'boolean');
+      return Object.freeze({attributeId:id,property:'required',kind:'checkbox',value});
+    });
+    assert.equal(controls.length,2);
+    const select = rows => rows.find(row => row.attributeId === attribute);
+    const form = select(controls);
+    const table = select([...controls].reverse());
+    assert.deepEqual(form,{attributeId:attribute,property:'required',kind:'checkbox',value:false});
+    assert.equal(form,table);
+    assert.equal(controls.find(row => row.attributeId !== attribute).value,true);
+    // The selected control now drives the real planner, rather than merely
+    // being compared with a precomputed plan.
+    const p = invoke({SHO_TEST_MODE:'plan',SHO_TEST_ATTRIBUTE:form.attributeId,
+      SHO_TEST_REQUIRED:JSON.stringify(!form.value),SHO_TEST_SNAPSHOT:observed.Snapshot});
+    assert.equal(p.Snapshot,observed.Snapshot);
     assert.equal(p.Path,sourceRel);
     assert.equal(p.AttributeID,attribute);
     for (const key of ['Snapshot','ModelRevision']) assert.match(p[key],/^sha256:[0-9a-f]{64}$/);
@@ -86,19 +112,6 @@ function main() {
     assert.equal(p.BeforeFingerprint,digest(before));
     assert.equal(p.AfterFingerprint,digest(expected));
     assert.deepEqual(Buffer.from(p.Result,'base64'),expected);
-    // Test-only projection of the attribute-definition Required property,
-    // not of the business attribute value. No new semantic parser.
-    const controls = Object.entries(p.Fields).map(([id,value]) => {
-      assert.equal(typeof value,'boolean');
-      return Object.freeze({attributeId:id,property:'required',kind:'checkbox',value});
-    });
-    assert.equal(controls.length,2);
-    const select = rows => rows.find(row => row.attributeId === attribute);
-    const form = select(controls);
-    const table = select([...controls].reverse());
-    assert.deepEqual(form,{attributeId:attribute,property:'required',kind:'checkbox',value:false});
-    assert.equal(form,table);
-    assert.equal(controls.find(row => row.attributeId !== attribute).value,true);
     assert.equal(p.AttributeID,form.attributeId);
     assert.equal(p.Before,form.value ? 'yes' : 'no');
     assert.equal(p.After,!form.value ? 'yes' : 'no');
@@ -131,7 +144,7 @@ function main() {
       shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
-      teiCellRangeReceived:true,requiredControlProjectionVerified:true,localUndoRedoVerified:true,
+      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,localUndoRedoVerified:true,
       localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
