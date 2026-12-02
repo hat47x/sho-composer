@@ -192,6 +192,33 @@ function main() {
       assert.deepEqual(peer.captureEditBuffer(),foreign);
       assert.deepEqual(fs.readFileSync(source),before);
     } finally { peer.close(); }
+    // A delayed result must not survive closure or reopening identical bytes.
+    const retired = openDocument({path:source,authorizedRoot:root,requireAuthorizedRoot:true});
+    const old = retired.captureEditBuffer();
+    retired.close();
+    const delayed = {basis:old.basis,startByte:p.Start,endByte:p.End,
+      expectedBytes:Buffer.from(p.Before),bytes:Buffer.from(p.After)};
+    assert.equal(retired.checkEditBufferBasis(old.basis),'closed');
+    assert.throws(() => retired.applyCapturedEdit(delayed),
+      error => error.code === 'document-closed');
+    const reopened = openDocument({path:source,authorizedRoot:root,requireAuthorizedRoot:true});
+    try {
+      const fresh = reopened.captureEditBuffer();
+      const history = reopened.getEditHistoryState();
+      assert.deepEqual(fresh.bytes,old.bytes);
+      assert.equal(fresh.basis.bufferGeneration,old.basis.bufferGeneration);
+      assert.equal(fresh.basis.bufferSha256,old.basis.bufferSha256);
+      assert.notEqual(fresh.basis.sessionId,old.basis.sessionId);
+      assert.equal(reopened.checkEditBufferBasis(old.basis),'stale');
+      assert.throws(() => reopened.applyCapturedEdit(delayed),
+        error => error.code === 'stale-edit-basis');
+      assert.deepEqual(reopened.captureEditBuffer(),fresh);
+      assert.deepEqual(reopened.getEditHistoryState(),history);
+      assert.deepEqual(fs.readFileSync(source),before);
+      reopened.applyCapturedEdit({...delayed,basis:fresh.basis});
+      assert.deepEqual(reopened.getBytes(),expected);
+      assert.deepEqual(fs.readFileSync(source),before);
+    } finally { reopened.close(); }
     const captured = session.captureEditBuffer();
     assert.deepEqual(captured.bytes,before);
     session.applyCapturedEdit({basis:captured.basis,startByte:p.Start,endByte:p.End,
@@ -219,7 +246,7 @@ function main() {
       shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
-      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,readerDuplicateDisplayVerified:true,crossSessionBasisRejected:true,invalidPlannerIdentityRejected:true,localUndoRedoVerified:true,
+      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,readerDuplicateDisplayVerified:true,crossSessionBasisRejected:true,closedAndReopenedBasisRejected:true,invalidPlannerIdentityRejected:true,localUndoRedoVerified:true,
       localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
