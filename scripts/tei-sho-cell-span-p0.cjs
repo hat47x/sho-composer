@@ -17,12 +17,12 @@ const lines = [
   '<!-- tei: data InspectionResponse in studio -->',
   '| attribute | type | required | display |',
   '| --- | --- | --- | --- |',
-  '| schemaVersion | std.text | yes | Schema |',
-  '| snapshotFingerprint | std.text | no | Snapshot |'
+  '| schemaVersion | std.text | yes | Shared |',
+  '| snapshotFingerprint | std.text | no | Shared |'
 ];
 const before = Buffer.from(lines.join('\r\n') + '\r\n');
 const expected = Buffer.from([...lines.slice(0, 6),
-  '| snapshotFingerprint | std.text | yes | Snapshot |'].join('\r\n') + '\r\n');
+  '| snapshotFingerprint | std.text | yes | Shared |'].join('\r\n') + '\r\n');
 const digest = b => 'sha256:' + createHash('sha256').update(b).digest('hex');
 function run(command, args, cwd, env = process.env) {
   const p = spawnSync(command, args, {cwd, env, encoding:'utf8',
@@ -90,12 +90,20 @@ function main() {
       return Object.freeze({attributeId:id,property:'required',kind:'checkbox',value});
     });
     assert.equal(controls.length,2);
-    const select = rows => rows.find(row => row.attributeId === attribute);
-    const form = select(controls);
+    // Both attributes deliberately share the same display label.
+    const select = (rows,id) => {
+      const matches = rows.filter(row => row.attributeId === id);
+      assert.equal(matches.length,1,'exact attribute identity required');
+      return matches[0];
+    };
+    assert.throws(() => select(controls,'Shared'),/exact attribute identity required/);
+    assert.throws(() => select(controls,'snapshot_fingerprint'),/exact attribute identity required/);
+    assert.throws(() => select([...controls,...controls],attribute),/exact attribute identity required/);
+    const form = select(controls,attribute);
     // Independently materialize the table projection; shared object identity
     // must not be the reason the two editing inputs agree.
     const table = select(Object.entries(observed.Fields).reverse().map(([id,value]) =>
-      Object.freeze({attributeId:id,property:'required',kind:'checkbox',value})));
+      Object.freeze({attributeId:id,property:'required',kind:'checkbox',value})),attribute);
     assert.deepEqual(form,{attributeId:attribute,property:'required',kind:'checkbox',value:false});
     assert.notEqual(form,table);
     assert.deepEqual(form,table);
@@ -111,7 +119,7 @@ function main() {
     assert.equal(p.Path,sourceRel);
     assert.equal(p.AttributeID,attribute);
     for (const key of ['Snapshot','ModelRevision']) assert.match(p[key],/^sha256:[0-9a-f]{64}$/);
-    assert.equal(before.length,249);
+    assert.equal(before.length,247);
     assert.equal(p.Start,232);
     assert.equal(p.End,234);
     assert.equal(p.Before,'no');
@@ -186,7 +194,7 @@ function main() {
       shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
-      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,localUndoRedoVerified:true,
+      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,localUndoRedoVerified:true,
       localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
