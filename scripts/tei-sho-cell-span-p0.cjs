@@ -42,8 +42,8 @@ const goTest = [
   ' loaded, err := workspace.Load(root); if err != nil { t.Fatal(err) }',
   ' canonical, err := inspectCanonical(loaded.World, subject); if err != nil { t.Fatal(err) }',
   ' var data semantic.Data; if err := json.Unmarshal(canonical, &data); err != nil { t.Fatal(err) }',
-  ' fields := map[string]bool{}; for _, a := range data.Attributes { if _, exists := fields[string(a.ID)]; exists { t.Fatal("duplicate attribute") }; fields[string(a.ID)] = a.Required }',
-  ' raw, err := json.Marshal(struct { Fields map[string]bool; Snapshot string }{fields,initial.SnapshotFingerprint}); if err != nil { t.Fatal(err) }',
+  ' fields := map[string]bool{}; displays := map[string]string{}; for _, a := range data.Attributes { if _, exists := fields[string(a.ID)]; exists { t.Fatal("duplicate attribute") }; fields[string(a.ID)] = a.Required; displays[string(a.ID)] = a.Display }',
+  ' raw, err := json.Marshal(struct { Fields map[string]bool; Displays map[string]string; Snapshot string }{fields,displays,initial.SnapshotFingerprint}); if err != nil { t.Fatal(err) }',
   ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }; return }',
   ' var required bool; if err := json.Unmarshal([]byte(os.Getenv("SHO_TEST_REQUIRED")), &required); err != nil { t.Fatal(err) }',
   ' p, err := PlanRequiredCellAtSnapshot(root, subject.ID, os.Getenv("SHO_TEST_ATTRIBUTE"), os.Getenv("SHO_TEST_SNAPSHOT"), required)',
@@ -92,6 +92,8 @@ function main() {
       return Object.freeze({attributeId:id,property:'required',kind:'checkbox',value});
     });
     assert.equal(controls.length,2);
+    assert.deepEqual(Object.keys(observed.Displays).sort(),Object.keys(observed.Fields).sort());
+    assert.deepEqual(Object.values(observed.Displays),['Shared','Shared']);
     // Both attributes deliberately share the same display label.
     const select = (rows,id) => {
       const matches = rows.filter(row => row.attributeId === id);
@@ -201,7 +203,7 @@ function main() {
       shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
-      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,invalidPlannerIdentityRejected:true,localUndoRedoVerified:true,
+      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,readerDuplicateDisplayVerified:true,invalidPlannerIdentityRejected:true,localUndoRedoVerified:true,
       localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
