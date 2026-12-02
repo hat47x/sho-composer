@@ -122,6 +122,21 @@ function main() {
     assert.equal(p.AttributeID,form.attributeId);
     assert.equal(p.Before,form.value ? 'yes' : 'no');
     assert.equal(p.After,!form.value ? 'yes' : 'no');
+    // Independently open a table-edit session. The form session below must
+    // not inherit its buffer or history, even though the Source is identical.
+    const tableSession = openDocument({path:source,authorizedRoot:root,requireAuthorizedRoot:true});
+    try {
+      const basis = tableSession.captureEditBuffer();
+      assert.deepEqual(basis.bytes,before);
+      tableSession.applyCapturedEdit({basis:basis.basis,startByte:tablePlan.Start,endByte:tablePlan.End,
+        expectedBytes:Buffer.from(tablePlan.Before),bytes:Buffer.from(tablePlan.After)});
+      assert.deepEqual(tableSession.getBytes(),expected);
+      tableSession.undo();
+      assert.deepEqual(tableSession.getBytes(),before);
+      tableSession.redo();
+      assert.deepEqual(tableSession.getBytes(),expected);
+      assert.deepEqual(fs.readFileSync(source),before);
+    } finally { tableSession.close(); }
     // Actual TEI range is the input to the SHO edit, not the oracle above.
     session = openDocument({path:source,authorizedRoot:root,requireAuthorizedRoot:true});
     const captured = session.captureEditBuffer();
@@ -151,7 +166,7 @@ function main() {
       shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
-      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,localUndoRedoVerified:true,
+      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,localUndoRedoVerified:true,
       localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
