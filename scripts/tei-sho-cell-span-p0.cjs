@@ -46,7 +46,9 @@ const goTest = [
   ' raw, err := json.Marshal(struct { Fields map[string]bool; Snapshot string }{fields,initial.SnapshotFingerprint}); if err != nil { t.Fatal(err) }',
   ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }; return }',
   ' var required bool; if err := json.Unmarshal([]byte(os.Getenv("SHO_TEST_REQUIRED")), &required); err != nil { t.Fatal(err) }',
-  ' p, err := PlanRequiredCellAtSnapshot(root, subject.ID, os.Getenv("SHO_TEST_ATTRIBUTE"), os.Getenv("SHO_TEST_SNAPSHOT"), required); if err != nil { t.Fatal(err) }',
+  ' p, err := PlanRequiredCellAtSnapshot(root, subject.ID, os.Getenv("SHO_TEST_ATTRIBUTE"), os.Getenv("SHO_TEST_SNAPSHOT"), required)',
+  ' if os.Getenv("SHO_TEST_MODE") == "reject" { if err == nil { t.Fatal("unexpected successful plan") }; if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), []byte(`{"Rejected":true}`), 0600); err != nil { t.Fatal(err) }; return }',
+  ' if err != nil { t.Fatal(err) }',
   ' raw, err := json.Marshal(struct { Path string; AttributeID string; Snapshot string; ModelRevision string; Start int; End int; Before string; After string; BeforeFingerprint string; AfterFingerprint string; Result []byte }{p.Path,p.AttributeID,p.Inspection.SnapshotFingerprint,p.ModelRevision,p.Plan.Start,p.Plan.End,p.Plan.Before,p.Plan.After,p.Plan.BeforeFingerprint,p.Plan.AfterFingerprint,p.Plan.ResultBytes()}); if err != nil { t.Fatal(err) }',
   ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }',
   '}'
@@ -110,6 +112,11 @@ function main() {
     assert.equal(controls.find(row => row.attributeId !== attribute).value,true);
     // The selected control now drives the real planner, rather than merely
     // being compared with a precomputed plan.
+    for (const invalid of ['Shared','snapshot_fingerprint','studio.inspection_response.missing']) {
+      assert.deepEqual(invoke({SHO_TEST_MODE:'reject',SHO_TEST_ATTRIBUTE:invalid,
+        SHO_TEST_REQUIRED:'true',SHO_TEST_SNAPSHOT:observed.Snapshot}),{Rejected:true});
+      assert.deepEqual(fs.readFileSync(source),before);
+    }
     const p = invoke({SHO_TEST_MODE:'plan',SHO_TEST_ATTRIBUTE:form.attributeId,
       SHO_TEST_REQUIRED:JSON.stringify(!form.value),SHO_TEST_SNAPSHOT:observed.Snapshot});
     const tablePlan = invoke({SHO_TEST_MODE:'plan',SHO_TEST_ATTRIBUTE:table.attributeId,
@@ -194,7 +201,7 @@ function main() {
       shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
-      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,localUndoRedoVerified:true,
+      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,invalidPlannerIdentityRejected:true,localUndoRedoVerified:true,
       localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
