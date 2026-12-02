@@ -17,12 +17,12 @@ const lines = [
   '<!-- tei: data InspectionResponse in studio -->',
   '| attribute | type | required | display |',
   '| --- | --- | --- | --- |',
-  '| schemaVersion | std.text | yes | Schema |',
-  '| snapshotFingerprint | std.text | no | Snapshot |'
+  '| schemaVersion | std.text | yes | Shared |',
+  '| snapshotFingerprint | std.text | no | Shared |'
 ];
 const before = Buffer.from(lines.join('\r\n') + '\r\n');
 const expected = Buffer.from([...lines.slice(0, 6),
-  '| snapshotFingerprint | std.text | yes | Snapshot |'].join('\r\n') + '\r\n');
+  '| snapshotFingerprint | std.text | yes | Shared |'].join('\r\n') + '\r\n');
 const digest = b => 'sha256:' + createHash('sha256').update(b).digest('hex');
 function run(command, args, cwd, env = process.env) {
   const p = spawnSync(command, args, {cwd, env, encoding:'utf8',
@@ -42,11 +42,13 @@ const goTest = [
   ' loaded, err := workspace.Load(root); if err != nil { t.Fatal(err) }',
   ' canonical, err := inspectCanonical(loaded.World, subject); if err != nil { t.Fatal(err) }',
   ' var data semantic.Data; if err := json.Unmarshal(canonical, &data); err != nil { t.Fatal(err) }',
-  ' fields := map[string]bool{}; for _, a := range data.Attributes { if _, exists := fields[string(a.ID)]; exists { t.Fatal("duplicate attribute") }; fields[string(a.ID)] = a.Required }',
-  ' raw, err := json.Marshal(struct { Fields map[string]bool; Snapshot string }{fields,initial.SnapshotFingerprint}); if err != nil { t.Fatal(err) }',
+  ' fields := map[string]bool{}; displays := map[string]string{}; for _, a := range data.Attributes { if _, exists := fields[string(a.ID)]; exists { t.Fatal("duplicate attribute") }; fields[string(a.ID)] = a.Required; displays[string(a.ID)] = a.Display }',
+  ' raw, err := json.Marshal(struct { Fields map[string]bool; Displays map[string]string; Snapshot string }{fields,displays,initial.SnapshotFingerprint}); if err != nil { t.Fatal(err) }',
   ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }; return }',
   ' var required bool; if err := json.Unmarshal([]byte(os.Getenv("SHO_TEST_REQUIRED")), &required); err != nil { t.Fatal(err) }',
-  ' p, err := PlanRequiredCellAtSnapshot(root, subject.ID, os.Getenv("SHO_TEST_ATTRIBUTE"), os.Getenv("SHO_TEST_SNAPSHOT"), required); if err != nil { t.Fatal(err) }',
+  ' p, err := PlanRequiredCellAtSnapshot(root, subject.ID, os.Getenv("SHO_TEST_ATTRIBUTE"), os.Getenv("SHO_TEST_SNAPSHOT"), required)',
+  ' if os.Getenv("SHO_TEST_MODE") == "reject" { if err == nil { t.Fatal("unexpected successful plan") }; want := "attribute " + os.Getenv("SHO_TEST_ATTRIBUTE") + " has 0 definitions in Data " + subject.ID; if err.Error() != want { t.Fatalf("wrong rejection: %v", err) }; if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), []byte(`{"Rejected":true}`), 0600); err != nil { t.Fatal(err) }; return }',
+  ' if err != nil { t.Fatal(err) }',
   ' raw, err := json.Marshal(struct { Path string; AttributeID string; Snapshot string; ModelRevision string; Start int; End int; Before string; After string; BeforeFingerprint string; AfterFingerprint string; Result []byte }{p.Path,p.AttributeID,p.Inspection.SnapshotFingerprint,p.ModelRevision,p.Plan.Start,p.Plan.End,p.Plan.Before,p.Plan.After,p.Plan.BeforeFingerprint,p.Plan.AfterFingerprint,p.Plan.ResultBytes()}); if err != nil { t.Fatal(err) }',
   ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }',
   '}'
@@ -90,18 +92,33 @@ function main() {
       return Object.freeze({attributeId:id,property:'required',kind:'checkbox',value});
     });
     assert.equal(controls.length,2);
-    const select = rows => rows.find(row => row.attributeId === attribute);
-    const form = select(controls);
+    assert.deepEqual(Object.keys(observed.Displays).sort(),Object.keys(observed.Fields).sort());
+    assert.deepEqual(Object.values(observed.Displays),['Shared','Shared']);
+    // Both attributes deliberately share the same display label.
+    const select = (rows,id) => {
+      const matches = rows.filter(row => row.attributeId === id);
+      assert.equal(matches.length,1,'exact attribute identity required');
+      return matches[0];
+    };
+    assert.throws(() => select(controls,'Shared'),/exact attribute identity required/);
+    assert.throws(() => select(controls,'snapshot_fingerprint'),/exact attribute identity required/);
+    assert.throws(() => select([...controls,...controls],attribute),/exact attribute identity required/);
+    const form = select(controls,attribute);
     // Independently materialize the table projection; shared object identity
     // must not be the reason the two editing inputs agree.
     const table = select(Object.entries(observed.Fields).reverse().map(([id,value]) =>
-      Object.freeze({attributeId:id,property:'required',kind:'checkbox',value})));
+      Object.freeze({attributeId:id,property:'required',kind:'checkbox',value})),attribute);
     assert.deepEqual(form,{attributeId:attribute,property:'required',kind:'checkbox',value:false});
     assert.notEqual(form,table);
     assert.deepEqual(form,table);
     assert.equal(controls.find(row => row.attributeId !== attribute).value,true);
     // The selected control now drives the real planner, rather than merely
     // being compared with a precomputed plan.
+    for (const invalid of ['Shared','snapshot_fingerprint','studio.inspection_response.missing']) {
+      assert.deepEqual(invoke({SHO_TEST_MODE:'reject',SHO_TEST_ATTRIBUTE:invalid,
+        SHO_TEST_REQUIRED:'true',SHO_TEST_SNAPSHOT:observed.Snapshot}),{Rejected:true});
+      assert.deepEqual(fs.readFileSync(source),before);
+    }
     const p = invoke({SHO_TEST_MODE:'plan',SHO_TEST_ATTRIBUTE:form.attributeId,
       SHO_TEST_REQUIRED:JSON.stringify(!form.value),SHO_TEST_SNAPSHOT:observed.Snapshot});
     const tablePlan = invoke({SHO_TEST_MODE:'plan',SHO_TEST_ATTRIBUTE:table.attributeId,
@@ -111,7 +128,7 @@ function main() {
     assert.equal(p.Path,sourceRel);
     assert.equal(p.AttributeID,attribute);
     for (const key of ['Snapshot','ModelRevision']) assert.match(p[key],/^sha256:[0-9a-f]{64}$/);
-    assert.equal(before.length,249);
+    assert.equal(before.length,247);
     assert.equal(p.Start,232);
     assert.equal(p.End,234);
     assert.equal(p.Before,'no');
@@ -186,7 +203,7 @@ function main() {
       shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
-      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,localUndoRedoVerified:true,
+      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,readerDuplicateDisplayVerified:true,invalidPlannerIdentityRejected:true,localUndoRedoVerified:true,
       localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
