@@ -137,6 +137,26 @@ function main() {
       assert.deepEqual(tableSession.getBytes(),expected);
       assert.deepEqual(fs.readFileSync(source),before);
     } finally { tableSession.close(); }
+    // Source-mode oracle: derive the range from the literal fixture row,
+    // independently of TEI's returned coordinates and GUI projections.
+    const sourceSession = openDocument({path:source,authorizedRoot:root,requireAuthorizedRoot:true});
+    try {
+      const row = Buffer.from(lines[6]);
+      const rowStart = before.indexOf(row);
+      assert.ok(rowStart >= 0);
+      assert.equal(before.lastIndexOf(row),rowStart);
+      const start = rowStart + row.indexOf(Buffer.from(' | no | ')) + 3;
+      assert.equal(before.subarray(start,start+2).toString(),'no');
+      const capture = sourceSession.captureEditBuffer();
+      sourceSession.applyCapturedEdit({basis:capture.basis,startByte:start,endByte:start+2,
+        expectedBytes:Buffer.from('no'),bytes:Buffer.from('yes')});
+      assert.deepEqual(sourceSession.getBytes(),expected);
+      sourceSession.undo();
+      assert.deepEqual(sourceSession.getBytes(),before);
+      sourceSession.redo();
+      assert.deepEqual(sourceSession.getBytes(),expected);
+      assert.deepEqual(fs.readFileSync(source),before);
+    } finally { sourceSession.close(); }
     // Actual TEI range is the input to the SHO edit, not the oracle above.
     session = openDocument({path:source,authorizedRoot:root,requireAuthorizedRoot:true});
     const captured = session.captureEditBuffer();
@@ -166,7 +186,7 @@ function main() {
       shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
-      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,localUndoRedoVerified:true,
+      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,localUndoRedoVerified:true,
       localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
