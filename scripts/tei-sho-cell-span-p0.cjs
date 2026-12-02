@@ -176,6 +176,22 @@ function main() {
     } finally { sourceSession.close(); }
     // Actual TEI range is the input to the SHO edit, not the oracle above.
     session = openDocument({path:source,authorizedRoot:root,requireAuthorizedRoot:true});
+    // Same source and bytes do not confer authority across sessions.
+    const peer = openDocument({path:source,authorizedRoot:root,requireAuthorizedRoot:true});
+    try {
+      const foreign = peer.captureEditBuffer();
+      const local = session.captureEditBuffer();
+      assert.deepEqual(foreign.bytes,local.bytes);
+      assert.equal(foreign.basis.bufferSha256,local.basis.bufferSha256);
+      assert.equal(foreign.basis.bufferGeneration,local.basis.bufferGeneration);
+      assert.notEqual(foreign.basis.sessionId,local.basis.sessionId);
+      assert.throws(() => session.applyCapturedEdit({basis:foreign.basis,startByte:p.Start,endByte:p.End,
+        expectedBytes:Buffer.from(p.Before),bytes:Buffer.from(p.After)}),
+        error => error.code === 'stale-edit-basis');
+      assert.deepEqual(session.captureEditBuffer(),local);
+      assert.deepEqual(peer.captureEditBuffer(),foreign);
+      assert.deepEqual(fs.readFileSync(source),before);
+    } finally { peer.close(); }
     const captured = session.captureEditBuffer();
     assert.deepEqual(captured.bytes,before);
     session.applyCapturedEdit({basis:captured.basis,startByte:p.Start,endByte:p.End,
@@ -203,7 +219,7 @@ function main() {
       shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
-      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,readerDuplicateDisplayVerified:true,invalidPlannerIdentityRejected:true,localUndoRedoVerified:true,
+      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,readerDuplicateDisplayVerified:true,crossSessionBasisRejected:true,invalidPlannerIdentityRejected:true,localUndoRedoVerified:true,
       localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
