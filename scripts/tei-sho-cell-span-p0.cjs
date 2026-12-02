@@ -47,7 +47,7 @@ const goTest = [
   ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }; return }',
   ' var required bool; if err := json.Unmarshal([]byte(os.Getenv("SHO_TEST_REQUIRED")), &required); err != nil { t.Fatal(err) }',
   ' p, err := PlanRequiredCellAtSnapshot(root, subject.ID, os.Getenv("SHO_TEST_ATTRIBUTE"), os.Getenv("SHO_TEST_SNAPSHOT"), required)',
-  ' if os.Getenv("SHO_TEST_MODE") == "reject" { if err == nil { t.Fatal("unexpected successful plan") }; if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), []byte(`{"Rejected":true}`), 0600); err != nil { t.Fatal(err) }; return }',
+  ' if os.Getenv("SHO_TEST_MODE") == "reject" { if err == nil { t.Fatal("unexpected successful plan") }; want := "attribute " + os.Getenv("SHO_TEST_ATTRIBUTE") + " has 0 definitions in Data " + subject.ID; if err.Error() != want { t.Fatalf("wrong rejection: %v", err) }; if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), []byte(`{"Rejected":true}`), 0600); err != nil { t.Fatal(err) }; return }',
   ' if err != nil { t.Fatal(err) }',
   ' raw, err := json.Marshal(struct { Path string; AttributeID string; Snapshot string; ModelRevision string; Start int; End int; Before string; After string; BeforeFingerprint string; AfterFingerprint string; Result []byte }{p.Path,p.AttributeID,p.Inspection.SnapshotFingerprint,p.ModelRevision,p.Plan.Start,p.Plan.End,p.Plan.Before,p.Plan.After,p.Plan.BeforeFingerprint,p.Plan.AfterFingerprint,p.Plan.ResultBytes()}); if err != nil { t.Fatal(err) }',
   ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }',
