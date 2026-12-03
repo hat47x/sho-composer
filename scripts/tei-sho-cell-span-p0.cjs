@@ -53,6 +53,28 @@ const goTest = [
   ' if err := os.WriteFile(os.Getenv("SHO_TEST_RECEIPT"), raw, 0600); err != nil { t.Fatal(err) }',
   '}'
 ].join('\n');
+// Probe the actual selected authoring provider with unsaved bytes. Deliberately
+// abort the outer Load before it can return a misleading disk-bound Result.
+// This is NOT a Workspace overlay API or a Source Index/acceptance proof.
+const draftReaderTest = [
+  'package workspace',
+  'import ("bytes"; "encoding/base64"; "errors"; "os"; "testing")',
+  'func TestSHOUnsavedReaderProbe(t *testing.T) {',
+  ' root := os.Getenv("SHO_TEST_ROOT")',
+  ' draft, err := base64.StdEncoding.DecodeString(os.Getenv("SHO_TEST_DRAFT")); if err != nil { t.Fatal(err) }',
+  ' stop := errors.New("SHO_TEST_STOP_AFTER_DRAFT_PARSE")',
+  ' providers := builtinAuthoringLanguageProviders()',
+  ' calls := 0',
+  ' for i := range providers { if providers[i].Binding.LanguageID != "tei.authoring" || providers[i].Binding.ContractVersion != "v1" { continue }; original := providers[i].Load',
+  ' providers[i].Load = func(root string, r *Result, filename string, src []byte) (int,int,error) {',
+  '  calls++; if bytes.Equal(src,draft) { t.Fatal("expected unsaved bytes to differ from disk") }',
+  '  regions, defs, err := original(root,r,filename,draft); if err != nil { return regions,defs,err }; if regions != 1 || defs != 1 { t.Fatalf("unexpected counts %d %d",regions,defs) }',
+  '  matches := 0; for _, ns := range r.World.Semantics { for _, d := range ns.Data { if string(d.ID) != "studio.inspection_response" { continue }; for _, a := range d.Attributes { if string(a.ID) == "studio.inspection_response.snapshot_fingerprint" { matches++; if !a.Required { t.Fatal("draft required was not parsed") } } } } }; if matches != 1 { t.Fatalf("draft attribute matches %d",matches) }',
+  '  return regions,defs,stop',
+  ' }; }',
+  ' loaded, err := loadWithStackHooks(root,map[string]bool{},loadHooks{authoringProviders:providers}); if !errors.Is(err,stop) || calls != 1 { t.Fatalf("probe did not stop at selected Reader: %v calls=%d",err,calls) }; if len(loaded.World.Semantics) != 0 { t.Fatal("draft escaped as Workspace Result") }',
+  '}'
+].join('\n');
 function main() {
   assert.equal(process.argv.length,3,'Usage: node script <absolute TEI checkout>');
   assert.ok(path.isAbsolute(process.argv[2]));
@@ -225,6 +247,20 @@ function main() {
       expectedBytes:Buffer.from(p.Before),bytes:Buffer.from(p.After)});
     assert.deepEqual(session.getBytes(),expected);
     assert.equal(digest(session.getBytes()),p.AfterFingerprint);
+    // Feed the actual SHO edit buffer, not a newly written source file, to
+    // the selected TEI authoring Reader using its private test seam.
+    const draftCapture = session.captureEditBuffer();
+    const draftHelper = path.join(tmp,'draft-reader.go');
+    const draftOverlay = path.join(tmp,'draft-overlay.json');
+    const draftVirtual = path.join(tei,'internal/workspace/zz_sho_unsaved_reader_probe_test.go');
+    assert.equal(fs.existsSync(draftVirtual),false);
+    fs.writeFileSync(draftHelper,draftReaderTest);
+    fs.writeFileSync(draftOverlay,JSON.stringify({Replace:{[draftVirtual]:draftHelper}}));
+    run('go',['test','-vet=off','-count=1','-overlay='+draftOverlay,'-run','^TestSHOUnsavedReaderProbe$','./internal/workspace'],tei,
+      {...process.env,SHO_TEST_ROOT:root,SHO_TEST_DRAFT:draftCapture.bytes.toString('base64')});
+    assert.deepEqual(session.captureEditBuffer(),draftCapture);
+    assert.deepEqual(fs.readFileSync(source),before);
+    assert.deepEqual(invoke({SHO_TEST_MODE:'read'}),observed);
     session.undo();
     assert.deepEqual(session.getBytes(),before);
     assert.equal(session.checkEditBufferBasis(captured.basis),'stale');
@@ -246,7 +282,7 @@ function main() {
       shoHead:run('git',['rev-parse','HEAD'],path.resolve(__dirname,'..')).trim(),
       source:sourceRel,attribute, startByte:p.Start,endByte:p.End,
       beforeFingerprint:p.BeforeFingerprint,afterFingerprint:p.AfterFingerprint,
-      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,readerDuplicateDisplayVerified:true,crossSessionBasisRejected:true,closedAndReopenedBasisRejected:true,invalidPlannerIdentityRejected:true,localUndoRedoVerified:true,
+      teiCellRangeReceived:true,requiredControlProjectionVerified:true,controlDrivenPlanVerified:true,independentTableSessionVerified:true,independentSourceSessionVerified:true,exactAttributeIdentityVerified:true,readerDuplicateDisplayVerified:true,crossSessionBasisRejected:true,closedAndReopenedBasisRejected:true,unsavedAuthoringReaderProbeVerified:true,invalidPlannerIdentityRejected:true,localUndoRedoVerified:true,
       localUndoInvalidatesOldBasis:true,staleApplyRejected:true,workspaceUnchanged:true,
       formalAcceptCalled:false,sourceWriteAuthorized:false,productHostIntegrated:false
     },null,2));
