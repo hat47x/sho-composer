@@ -256,7 +256,11 @@ function main() {
     assert.equal(fs.existsSync(draftVirtual),false);
     fs.writeFileSync(draftHelper,draftReaderTest);
     fs.writeFileSync(draftOverlay,JSON.stringify({Replace:{[draftVirtual]:draftHelper}}));
-    run('go',['test','-vet=off','-count=1','-overlay='+draftOverlay,'-run','^TestSHOUnsavedReaderProbe
+    run('go',['test','-vet=off','-count=1','-overlay='+draftOverlay,'-run','^TestSHOUnsavedReaderProbe$','./internal/workspace'],tei,
+      {...process.env,SHO_TEST_ROOT:root,SHO_TEST_DRAFT:draftCapture.bytes.toString('base64')});
+    assert.deepEqual(session.captureEditBuffer(),draftCapture);
+    assert.deepEqual(fs.readFileSync(source),before);
+    assert.deepEqual(invoke({SHO_TEST_MODE:'read'}),observed);
     session.undo();
     assert.deepEqual(session.getBytes(),before);
     assert.equal(session.checkEditBufferBasis(captured.basis),'stale');
