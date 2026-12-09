@@ -1,0 +1,254 @@
+#!/usr/bin/env node
+'use strict';
+// Export the SHO authoring walkthrough as an operation manual in the TEI
+// `*.ops.md` format.
+//
+// WHY THIS EXISTS
+// ---------------
+// SHO's docs/sho-authoring-walkthrough-2026-12.md is an executable runbook:
+// test/runbook.test.cjs runs every step and checks each step's claim. TEI's
+// `tei operations-manual` reads the same runbook as a knowledge asset when it
+// is written in the `*.ops.md` format (frontmatter + `tei-ops-step` tables),
+// compares it with the declared TEI meaning and reports what the design does
+// not model.
+//
+// This exporter is the bridge: it reads the runbook and writes the `*.ops.md`
+// form. It derives ONE step per section from the commands the section shows,
+// and declares the action kind each command belongs to. It does not translate
+// SHO practice into TEI meaning, and it does not write the runbook itself.
+//
+// WHAT IT DOES NOT DO
+// -------------------
+// - It does not execute anything; it reads one Markdown file and writes text.
+// - It does not claim the exported manual is reviewed, accepted, current, or
+//   complete. `verified-by` names the runbook test that executes the original
+//   steps; `verified-at` is the caller's date, not a claim the exporter made.
+// - It does not copy prose into step notes. Prose is not interpreted; the step
+//   table carries only the action the section's commands perform.
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const EXIT_OK = 0;
+const EXIT_USAGE = 2;
+const EXIT_IO = 5;
+
+const MANUAL_ID = 'sho-authoring-walkthrough';
+const STEP_HEADER = '| step id | action | expect | note |';
+const STEP_DIVIDER = '| --- | --- | --- | --- |';
+
+// Command verb -> action kind. Only these kinds are emitted: manual, screen,
+// ui, job. They are the kinds TEI declares as operation practice it does not
+// model, so the TEI reader reports them as specification candidates rather
+// than silently treating them as declared operations.
+const VERBS = {
+  'sho-doc': { open: 'manual', resume: 'manual' },
+  'sho-edit': {
+    open: 'manual', replace: 'manual', 'apply-key': 'manual',
+    regions: 'screen', locate: 'screen', resolve: 'screen',
+    display: 'ui', recover: 'job'
+  }
+};
+
+function usage() {
+  return 'usage: node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <path>]\n' +
+    '\n' +
+    'Reads one SHO runbook and writes the TEI *.ops.md operation-manual form.\n' +
+    'No command in the runbook is executed and no meaning is accepted.\n';
+}
+
+function parseArgs(argv) {
+  const args = { runbook: '', verifiedAt: '', out: '' };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--verified-at') {
+      if (i + 1 >= argv.length) throw new UsageError('--verified-at needs a value');
+      args.verifiedAt = argv[++i];
+      continue;
+    }
+    if (arg === '--out') {
+      if (i + 1 >= argv.length) throw new UsageError('--out needs a path');
+      args.out = argv[++i];
+      continue;
+    }
+    if (arg.startsWith('--')) throw new UsageError('unknown flag ' + arg);
+    if (args.runbook !== '') throw new UsageError('exactly one runbook path is expected');
+    args.runbook = arg;
+  }
+  if (args.runbook === '') throw new UsageError('a runbook path is required');
+  return args;
+}
+
+class UsageError extends Error {}
+
+class InputError extends Error {}
+
+// The action a section's commands perform. The last mapped command in the
+// section wins: a section that first shows a display then a locate performs the
+// locate, and naming the earlier read would make the exported step describe a
+// different action than the section's working command.
+function actionForSection(commands) {
+  let action = null;
+  for (const command of commands) {
+    const mapped = mapCommand(command);
+    if (mapped !== null) action = mapped;
+  }
+  return action;
+}
+
+// mapCommand returns { kind, target } for a command line that names a SHO or
+// TEI command, or null for anything else (assignments, directory setup, prose).
+function mapCommand(line) {
+  const trimmed = line.trim();
+  if (trimmed === '') return null;
+  const nodeCommand = trimmed.match(/^node\s+(?:\.\/)?bin\/(sho-doc|sho-edit)\.cjs\s+([a-z][a-z-]*)/);
+  if (nodeCommand !== null) {
+    const cli = nodeCommand[1];
+    const verb = nodeCommand[2];
+    const table = VERBS[cli] || {};
+    const kind = table[verb];
+    if (kind === undefined) return null;
+    return { kind, target: cli + '-' + verb };
+  }
+  const teiCommand = trimmed.match(/^(?:&\s+|)["']?[^"']*\btei\.exe["']?\s+(.*)$/);
+  if (teiCommand !== null) {
+    // Only the leading grammar words name the operation; a flag and its value
+    // are arguments, and a path must not become part of the action id.
+    const words = [];
+    for (const word of teiCommand[1].split(/\s+/)) {
+      if (word === '' || word.startsWith('-') || !/^[A-Za-z0-9_-]+$/.test(word)) break;
+      words.push(word.toLowerCase());
+    }
+    if (words.length === 0) return null;
+    return { kind: 'manual', target: 'tei-' + words.join('-') };
+  }
+  return null;
+}
+
+// parseRunbook returns the title and the sections that have at least one
+// mapped command. Section without a mapped command are not exported: a section
+// that only explains a limitation states no operation.
+function parseRunbook(text) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  let title = '';
+  const sections = [];
+  let section = null;
+  let fence = null;
+  let commands = [];
+  let fenceStarted = false;
+  const finishSection = () => {
+    if (section === null) return;
+    const action = actionForSection(commands);
+    if (action !== null) sections.push({ title: section, action });
+    section = null;
+    commands = [];
+    fenceStarted = false;
+  };
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (fence === null && /^(`{3,}|~{3,})/.test(trimmed)) {
+      const marker = trimmed.match(/^(`{3,}|~{3,})/)[1][0];
+      const length = trimmed.match(/^(`{3,}|~{3,})/)[1].length;
+      fence = { marker, length };
+      fenceStarted = true;
+      continue;
+    }
+    if (fence !== null) {
+      const closing = trimmed.match(/^(`{3,}|~{3,})/);
+      if (closing !== null && closing[1][0] === fence.marker && closing[1].length >= fence.length && trimmed === closing[1]) {
+        fence = null;
+        continue;
+      }
+      commands.push(line);
+      continue;
+    }
+    if (trimmed.startsWith('# ') && title === '' && sections.length === 0 && section === null) {
+      title = trimmed.slice(2).trim();
+      continue;
+    }
+    if (trimmed.startsWith('## ')) {
+      finishSection();
+      section = trimmed.slice(3).trim();
+      continue;
+    }
+  }
+  finishSection();
+  return { title, sections };
+}
+
+// exportManual renders the manual. The output is deterministic: the same input
+// and flags produce the same bytes, so a checked-in export can be compared.
+function exportManual(runbook, options) {
+  const { title, sections } = parseRunbook(runbook);
+  if (title === '') throw new InputError('the runbook has no H1 title');
+  if (sections.length === 0) throw new InputError('no section carries a SHO or TEI command');
+  const frontmatter = ['---', 'manual: ' + MANUAL_ID, 'title: ' + title, 'status: current', 'verified-by: sho-runbook-test'];
+  if (options.verifiedAt !== '') frontmatter.push('verified-at: ' + options.verifiedAt);
+  frontmatter.push('---', '');
+  const body = [];
+  body.push('# ' + title, '');
+  body.push('SHO の手順書 `docs/sho-authoring-walkthrough-2026-12.md` から書き出した運用手順書である。');
+  body.push('SHO の操作は TEI がモデル化しないため、`manual`・`screen`・`ui`・`job` の運用として記録する。');
+  body.push('');
+  const used = new Map();
+  for (const section of sections) {
+    let stepID = section.action.target;
+    const count = used.get(stepID) || 0;
+    used.set(stepID, count + 1);
+    if (count > 0) stepID = stepID + '-' + String(count + 1);
+    body.push('## ' + section.title, '');
+    body.push('```tei-ops-step');
+    body.push(STEP_HEADER);
+    body.push(STEP_DIVIDER);
+    body.push('| ' + stepID + ' | ' + section.action.kind + ':' + section.action.target + ' | - | - |');
+    body.push('```', '');
+  }
+  return frontmatter.join('\n') + body.join('\n');
+}
+
+function main(argv) {
+  if (argv.includes('-h') || argv.includes('--help')) {
+    process.stdout.write(usage());
+    return EXIT_OK;
+  }
+  let args;
+  try {
+    args = parseArgs(argv);
+  } catch (error) {
+    process.stderr.write(String(error.message) + '\n\n' + usage());
+    return EXIT_USAGE;
+  }
+  let runbook;
+  try {
+    runbook = fs.readFileSync(args.runbook, 'utf8');
+  } catch (error) {
+    process.stderr.write('io: the runbook could not be read\n');
+    return EXIT_IO;
+  }
+  let manual;
+  try {
+    manual = exportManual(runbook, args);
+  } catch (error) {
+    process.stderr.write('invalid-input: ' + String(error.message) + '\n');
+    return EXIT_USAGE;
+  }
+  if (args.out === '') {
+    process.stdout.write(manual);
+    return EXIT_OK;
+  }
+  try {
+    fs.writeFileSync(args.out, manual, 'utf8');
+  } catch (error) {
+    process.stderr.write('io: the output could not be written\n');
+    return EXIT_IO;
+  }
+  process.stdout.write('wrote ' + path.basename(args.out) + '\n');
+  return EXIT_OK;
+}
+
+if (require.main === module) {
+  process.exitCode = main(process.argv.slice(2));
+}
+
+module.exports = { exportManual, mapCommand, parseRunbook, MANUAL_ID, STEP_HEADER, STEP_DIVIDER };
+

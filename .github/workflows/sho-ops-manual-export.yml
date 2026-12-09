@@ -1,0 +1,30 @@
+name: SHO operations manual export (format contract)
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'bin/sho-ops-manual-export.cjs'
+      - 'test/ops-manual-export.test.cjs'
+      - 'test/fixtures/sho-walkthrough-runbook.md'
+      - 'docs/sho-ops-manual-export-2026-12.md'
+      - '.github/workflows/sho-ops-manual-export.yml'
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    name: Operation manual export contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Export one runbook copy in the TEI *.ops.md form
+        run: node --test test/ops-manual-export.test.cjs
