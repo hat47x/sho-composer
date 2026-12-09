@@ -28,12 +28,14 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const EXIT_OK = 0;
 const EXIT_USAGE = 2;
 const EXIT_IO = 5;
 
 const MANUAL_ID = 'sho-authoring-walkthrough';
+const RECEIPT_SCHEMA = 'sho.ops-manual.export-receipt/v0';
 const STEP_HEADER = '| step id | action | expect | note |';
 const STEP_DIVIDER = '| --- | --- | --- | --- |';
 
@@ -51,14 +53,16 @@ const VERBS = {
 };
 
 function usage() {
-  return 'usage: node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <path>]\n' +
+  return 'usage: node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <path>] [--receipt <path>]\n' +
     '\n' +
     'Reads one SHO runbook and writes the TEI *.ops.md operation-manual form.\n' +
-    'No command in the runbook is executed and no meaning is accepted.\n';
+    'No command in the runbook is executed and no meaning is accepted.\n' +
+    '--receipt writes the identity mapping between the exported manual bytes and\n' +
+    'the runbook bytes that were read: manualDigest and runbookDigest.\n';
 }
 
 function parseArgs(argv) {
-  const args = { runbook: '', verifiedAt: '', out: '' };
+  const args = { runbook: '', verifiedAt: '', out: '', receipt: '' };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--verified-at') {
@@ -69,6 +73,11 @@ function parseArgs(argv) {
     if (arg === '--out') {
       if (i + 1 >= argv.length) throw new UsageError('--out needs a path');
       args.out = argv[++i];
+      continue;
+    }
+    if (arg === '--receipt') {
+      if (i + 1 >= argv.length) throw new UsageError('--receipt needs a path');
+      args.receipt = argv[++i];
       continue;
     }
     if (arg.startsWith('--')) throw new UsageError('unknown flag ' + arg);
@@ -206,6 +215,28 @@ function exportManual(runbook, options) {
   return frontmatter.join('\n') + body.join('\n');
 }
 
+// digestOf returns the sha256 digest of the bytes, in the TEI spelling.
+function digestOf(bytes) {
+  return 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex');
+}
+
+// buildReceipt maps the exported manual bytes to the runbook bytes that were
+// read. The two digests are the identity mapping: the runbook digest is the one
+// a SHO document revision records for the same Source, and the manual digest is
+// what TEI's `tei operations-manual` reports as artifactDigest. The receipt
+// claims no acceptance.
+function buildReceipt(runbook, manual, options) {
+  const receipt = {
+    schemaVersion: RECEIPT_SCHEMA,
+    manual: MANUAL_ID,
+    manualDigest: digestOf(Buffer.from(manual, 'utf8')),
+    runbookDigest: digestOf(Buffer.from(runbook, 'utf8')),
+    verifiedBy: 'sho-runbook-test'
+  };
+  if (options.verifiedAt !== '') receipt.verifiedAt = options.verifiedAt;
+  return receipt;
+}
+
 function main(argv) {
   if (argv.includes('-h') || argv.includes('--help')) {
     process.stdout.write(usage());
@@ -234,15 +265,33 @@ function main(argv) {
   }
   if (args.out === '') {
     process.stdout.write(manual);
-    return EXIT_OK;
+  } else {
+    try {
+      fs.writeFileSync(args.out, manual, 'utf8');
+    } catch (error) {
+      process.stderr.write('io: the output could not be written\n');
+      return EXIT_IO;
+    }
+    process.stdout.write('wrote ' + path.basename(args.out) + '\n');
   }
+  if (args.receipt === '') return EXIT_OK;
+  let receiptText;
   try {
-    fs.writeFileSync(args.out, manual, 'utf8');
+    receiptText = JSON.stringify(buildReceipt(runbook, manual, args), null, 2) + '\n';
   } catch (error) {
-    process.stderr.write('io: the output could not be written\n');
+    process.stderr.write('io: the receipt could not be built\n');
     return EXIT_IO;
   }
-  process.stdout.write('wrote ' + path.basename(args.out) + '\n');
+  try {
+    fs.writeFileSync(args.receipt, receiptText, 'utf8');
+  } catch (error) {
+    process.stderr.write('io: the receipt could not be written\n');
+    return EXIT_IO;
+  }
+  // The manual itself owns standard output; a receipt written beside it is
+  // announced on standard error so a caller that pipes stdout to a file still
+  // receives exactly the manual bytes.
+  process.stderr.write('wrote ' + path.basename(args.receipt) + '\n');
   return EXIT_OK;
 }
 
@@ -250,5 +299,6 @@ if (require.main === module) {
   process.exitCode = main(process.argv.slice(2));
 }
 
-module.exports = { exportManual, mapCommand, parseRunbook, MANUAL_ID, STEP_HEADER, STEP_DIVIDER };
+module.exports = { exportManual, mapCommand, parseRunbook, buildReceipt, digestOf, MANUAL_ID, RECEIPT_SCHEMA, STEP_HEADER, STEP_DIVIDER };
+
 

@@ -9,6 +9,7 @@
 // one step comes from the last mapped command of each section.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -117,4 +118,54 @@ test('OMX05 an input with no command section is refused, not exported empty', ()
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
+});
+
+// The receipt maps the exported manual bytes to the runbook bytes read. Its
+// two digests are the identity mapping a SHO document revision and TEI's
+// artifactDigest can be compared through.
+test('OMX06 --receipt maps the manual digest to the runbook digest', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-ops-manual-receipt-'));
+  try {
+    const receiptPath = path.join(work, 'receipt.json');
+    const result = run([RUNBOOK, '--verified-at', '2026-12-05', '--receipt', receiptPath]);
+    assert.equal(result.status, 0, String(result.stderr));
+    const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+    assert.equal(receipt.schemaVersion, 'sho.ops-manual.export-receipt/v0');
+    assert.equal(receipt.manual, 'sho-authoring-walkthrough');
+    assert.equal(receipt.verifiedBy, 'sho-runbook-test');
+    assert.equal(receipt.verifiedAt, '2026-12-05');
+    const digest = bytes => 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex');
+    assert.equal(receipt.manualDigest, digest(Buffer.from(result.stdout, 'utf8')),
+      'the manual digest must be the digest of the bytes the command printed');
+    assert.equal(receipt.runbookDigest, digest(fs.readFileSync(RUNBOOK)),
+      'the runbook digest must be the digest of the input bytes');
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('OMX07 the receipt is deterministic and fits --out', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-ops-manual-receipt-out-'));
+  try {
+    const outPath = path.join(work, 'manual.ops.md');
+    const receiptA = path.join(work, 'a.json');
+    const receiptB = path.join(work, 'b.json');
+    const first = run([RUNBOOK, '--verified-at', '2026-12-05', '--out', outPath, '--receipt', receiptA]);
+    const second = run([RUNBOOK, '--verified-at', '2026-12-05', '--out', outPath, '--receipt', receiptB]);
+    assert.equal(first.status, 0, String(first.stderr));
+    assert.equal(second.status, 0, String(second.stderr));
+    assert.equal(fs.readFileSync(receiptA, 'utf8'), fs.readFileSync(receiptB, 'utf8'));
+    const receipt = JSON.parse(fs.readFileSync(receiptA, 'utf8'));
+    const digest = bytes => 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex');
+    assert.equal(receipt.manualDigest, digest(fs.readFileSync(outPath)));
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('OMX08 an unwritable receipt path is an IO failure, not a success', () => {
+  const dir = os.tmpdir();
+  const result = run([RUNBOOK, '--receipt', dir]);
+  assert.equal(result.status, 5, String(result.stderr));
+  assert.match(result.stderr, /io:/);
 });

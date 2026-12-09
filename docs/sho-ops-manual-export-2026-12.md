@@ -6,7 +6,7 @@ TEI 側の設計は TEI リポジトリの `plan/design/OPERATION_MANUAL_AS_KNOW
 ## 何をするか
 
 ```bash
-node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <path>]
+node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <path>] [--receipt <path>]
 ```
 
 - 入力の Markdown を読み、frontmatter（`manual`・`title`・`status`・`verified-by`、任意の `verified-at`）と、節ごとの `tei-ops-step` 表を書く。
@@ -14,6 +14,27 @@ node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <p
 - 出力は決定的である。同じ入力と同じフラグからは同じバイト列になる。
 - 何も実行しない。入力の Markdown を読み、テキストを書くだけである。
 
+## 手順書の identity を SHO の版と対応づける（`--receipt`）
+
+`--receipt <path>` は、書き出した手順書の bytes と、読んだ runbook の bytes の対応を JSON で書く。
+
+```json
+{
+  "schemaVersion": "sho.ops-manual.export-receipt/v0",
+  "manual": "sho-authoring-walkthrough",
+  "manualDigest": "sha256:...",
+  "runbookDigest": "sha256:...",
+  "verifiedBy": "sho-runbook-test",
+  "verifiedAt": "<--verified-at の値（指定時のみ）>"
+}
+```
+
+- `runbookDigest` は入力 runbook の bytes の SHA-256。SHO の保存 Source・固定版が同じ bytes に対して記録する revision digest と突き合わせるための値である。
+- `manualDigest` は書き出した `*.ops.md` の bytes の SHA-256。TEI の `tei operations-manual` が `artifactDigest` として返す値と同じ綴り（`sha256:`）である。
+- manual 自身の stdout は手順書の bytes のまま（receipt を書いた通知は stderr）。`--out` と併用でき、同じ入力・同じフラグからは同じ receipt になる。
+- receipt は **identity の対応**だけを述べる。レビュー済み・現在・完全・意味受理を主張しない。
+
+**対応の形（設計）**: SHO で文書を保存したときの Source revision digest = receipt の `runbookDigest`。SHO から εxport した manual を TEI が読んだときの `artifactDigest` = receipt の `manualDigest`。したがって「SHO のどの保存版から、どの manual が生まれたか」を、両製品の受理を混ぜずに突き合わせられる。実手順書が main に載った後の一巡（SHO Writer で保存→export→TEIで読む）は [sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
 ## コマンドと action の対応
 
 | コマンド | action |
@@ -37,7 +58,7 @@ node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <p
 
 ## 試験とCI
 
-- `test/ops-manual-export.test.cjs` が、試験入力 `test/fixtures/sho-walkthrough-runbook.md` から書き出した結果を検証する（節数・action・4列・決定性・終了コード・`--out`）。
+- `test/ops-manual-export.test.cjs` が、試験入力 `test/fixtures/sho-walkthrough-runbook.md` から書き出した結果を検証する（節数・action・4列・決定性・終了コード・`--out`・`--receipt` の digest 対応）。
 - `.github/workflows/sho-ops-manual-export.yml` がその試験を実行する。
 - 試験入力は、実リポジトリの実行可能な手順書 `docs/sho-authoring-walkthrough-2026-12.md` の**コマンド行だけ**を写したものである。実手順書は `test/runbook.test.cjs` が実行して検証しており、写しは実行しない。
 
@@ -49,3 +70,4 @@ node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <p
 ## 次の段階
 
 実手順書が main にある状態でエクスポートし、TEI の `tei operations-manual` に渡して、双方向検査・仕様発掘・生成試験・生成AIの根拠を読む。SHO Writer と保存・レビュー単位を対応づける作業は [sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
+
