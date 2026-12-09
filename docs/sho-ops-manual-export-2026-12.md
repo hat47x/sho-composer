@@ -30,11 +30,12 @@ node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <p
 ```
 
 - `runbookDigest` は入力 runbook の bytes の SHA-256。SHO の保存 Source・固定版が同じ bytes に対して記録する revision digest と突き合わせるための値である。
+- `runbookDigest` は SHO の document profile（`bin/sho-edit.cjs open` が返す `disk.sha256`）と同じ bytes の digest であることを試験（OMX09）で固定している。
 - `manualDigest` は書き出した `*.ops.md` の bytes の SHA-256。TEI の `tei operations-manual` が `artifactDigest` として返す値と同じ綴り（`sha256:`）である。
 - manual 自身の stdout は手順書の bytes のまま（receipt を書いた通知は stderr）。`--out` と併用でき、同じ入力・同じフラグからは同じ receipt になる。
 - receipt は **identity の対応**だけを述べる。レビュー済み・現在・完全・意味受理を主張しない。
 
-**対応の形（設計）**: SHO で文書を保存したときの Source revision digest = receipt の `runbookDigest`。SHO から εxport した manual を TEI が読んだときの `artifactDigest` = receipt の `manualDigest`。したがって「SHO のどの保存版から、どの manual が生まれたか」を、両製品の受理を混ぜずに突き合わせられる。実手順書が main に載った後の一巡（SHO Writer で保存→export→TEIで読む）は [sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
+**対応の形（設計）**: SHO で文書を保存したときの Source revision digest = receipt の `runbookDigest`。SHO から export した manual を TEI が読んだときの `artifactDigest` = receipt の `manualDigest`。したがって「SHO のどの保存版から、どの manual が生まれたか」を、両製品の受理を混ぜずに突き合わせられる。実手順書が main に載った後の一巡（SHO Writer で保存→export→TEIで読む）は [sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
 ## コマンドと action の対応
 
 | コマンド | action |
@@ -58,13 +59,13 @@ node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <p
 
 ## 試験とCI
 
-- `test/ops-manual-export.test.cjs` が、試験入力 `test/fixtures/sho-walkthrough-runbook.md` から書き出した結果を検証する（節数・action・4列・決定性・終了コード・`--out`・`--receipt` の digest 対応）。
+- `test/ops-manual-export.test.cjs` が、試験入力 `test/fixtures/sho-walkthrough-runbook.md` から書き出した結果を検証する（節数・action・4列・決定性・終了コード・`--out`・`--receipt` の digest 対応・SHOのdocument profileが報告する保存Sourceのsha256との一致）。
 - `.github/workflows/sho-ops-manual-export.yml` がその試験を実行する。
 - 試験入力は、実リポジトリの実行可能な手順書 `docs/sho-authoring-walkthrough-2026-12.md` の**コマンド行だけ**を写したものである。実手順書は `test/runbook.test.cjs` が実行して検証しており、写しは実行しない。
 
 ## 実測（2026-12-09）
 
-- `node --test test/ops-manual-export.test.cjs` = 5件 pass（節数・action・4列・決定性・終了コード・`--out`）。
+- `node --test test/ops-manual-export.test.cjs` = 9件 pass（節数・action・4列・決定性・終了コード・`--out`・receipt の digest 対応・SHO document profile との digest 一致）。
 - このリポジトリの試験入力を書き出した `sho.ops.md` を、TEIの `tei operations-manual -workspace reference/workspace` で読んだ結果: 手順書1冊・step 8、checks 1（`manual-without-application`）、`undesigned-action` 候補8件、生成シナリオ0件、`notGenerated` 8件（`manual-application-not-comparable`）。**TEIはSHOの操作を意味として取り込まず、運用の事実として発掘した。**
 - 未確認: 実リポジトリの手順書 `docs/sho-authoring-walkthrough-2026-12.md` はこの書き出し時点で main に無いため、実手順書でのエクスポートは未実施（試験入力は同手順書のコマンド行の写し）。TEI側の双方向検査・生成試験・生成AIの根拠は、TEIリポジトリのPRで実測している。
 ## 次の段階

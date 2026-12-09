@@ -26,5 +26,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install pinned parser dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Export one runbook copy in the TEI *.ops.md form
         run: node --test test/ops-manual-export.test.cjs
+
