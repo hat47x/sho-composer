@@ -1,9 +1,11 @@
-name: SHO to TEI operation-manual round trip (synthetic runbook)
+name: SHO to TEI operation-manual round trip
 
 # Cross-repository qualification for the SHO -> TEI operation-manual path.
 #
-# This job runs the REAL SHO exporter and the REAL TEI CLI against ONE synthetic
-# runbook in a single attempt:
+# This job runs the REAL SHO exporter and the REAL TEI CLI against ONE runbook in a
+# single attempt. The runner reads the REAL authoring walkthrough
+# (docs/sho-authoring-walkthrough-2026-12.md) when it is on the checkout, and the
+# synthetic fixture otherwise; the receipt records which one was read:
 #
 #   SHO bin/sho-ops-manual-export.cjs --receipt
 #     -> TEI `tei operations-manual -root <exported> -workspace reference/workspace`
@@ -15,21 +17,21 @@ name: SHO to TEI operation-manual round trip (synthetic runbook)
 #
 # What a green job proves: this SHO commit exports a manual that TEI's pinned
 # commit reads, states the missing application, and reports the same artifact
-# digest the exporter receipt names. It uses the synthetic walkthrough fixture,
-# NOT the real runbook (which is not on SHO main yet), and it does not save
-# through SHO Writer, touch a database, or accept meaning.
+# digest the exporter receipt names. The receipt names the runbook it read; it
+# does not save through SHO Writer, touch a database, or accept meaning.
 #
 # What it does NOT prove: Owner meaning acceptance, SHO Writer save/review
 # identity, real-DB behaviour, TEI Studio embedding, or delivery.
 
 on:
   push:
-    branches: [feat/tei-ops-manual-roundtrip-20261210]
+    branches: [feat/tei-ops-manual-roundtrip-20261210, feat/ops-manual-real-runbook-integration-20261210]
     paths:
       - .github/workflows/sho-tei-ops-manual-roundtrip.yml
       - scripts/tei-sho-ops-manual-roundtrip-p0.cjs
       - bin/sho-ops-manual-export.cjs
       - test/fixtures/sho-walkthrough-runbook.md
+      - docs/sho-authoring-walkthrough-2026-12.md
       - package.json
   pull_request:
     branches: [main]
@@ -38,6 +40,7 @@ on:
       - scripts/tei-sho-ops-manual-roundtrip-p0.cjs
       - bin/sho-ops-manual-export.cjs
       - test/fixtures/sho-walkthrough-runbook.md
+      - docs/sho-authoring-walkthrough-2026-12.md
       - package.json
   workflow_dispatch:
 
