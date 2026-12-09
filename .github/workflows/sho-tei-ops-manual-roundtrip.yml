@@ -113,6 +113,7 @@ jobs:
           assert receipt['kind'] == 'sho-tei-ops-manual-roundtrip-receipt', receipt['kind']
           assert receipt['teiHead'] == tei_pin, (receipt['teiHead'], tei_pin)
           assert receipt['manualId'] == 'sho-authoring-walkthrough', receipt['manualId']
+          assert receipt['runbookKind'] in ('real', 'fixture'), receipt['runbookKind']
           checks = receipt['checks']
           required = {
               'shoExportProducedManual', 'receiptDigestsMatchBytes', 'teiReadManual',
@@ -122,13 +123,24 @@ jobs:
           assert required <= set(checks), sorted(required - set(checks))
           for name, value in checks.items():
               assert value is True, f'check {name} is not true'
+          # The receipt names which runbook was read. When the real walkthrough
+          # is on the checkout the claim turns true; when it is not, the fixture
+          # is named and the real document stays in notRun.
+          if receipt['runbookKind'] == 'real':
+              assert receipt['claims']['realRunbookUsed'] is True
+          else:
+              assert receipt['claims']['realRunbookUsed'] is False
+              not_run = receipt['notRun']
+              assert any('実手順書' in item for item in not_run), not_run
           for name, value in receipt['claims'].items():
+              if name == 'realRunbookUsed':
+                  continue
               assert value is False, f'claim {name} became true'
           not_run = receipt['notRun']
-          assert any('実手順書' in item for item in not_run), not_run
           assert any('意味受理' in item for item in not_run), not_run
           print('ops-manual round-trip receipt verified at the pinned pair; '
-                'synthetic runbook, no Writer save, no database, no meaning acceptance')
+                'runbook=%s, no Writer save, no database, no meaning acceptance'
+                % receipt['runbookKind'])
           PY
 
       - name: Upload the receipt even on failure

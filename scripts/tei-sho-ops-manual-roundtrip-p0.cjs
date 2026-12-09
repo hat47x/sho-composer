@@ -26,9 +26,18 @@ const shoRoot = path.resolve(__dirname, '..');
 const sha256Hex = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const digestOf = bytes => 'sha256:' + sha256Hex(bytes);
 
-const RUNBOOK = path.join(shoRoot, 'test', 'fixtures', 'sho-walkthrough-runbook.md');
+const RUNBOOK_FIXTURE = path.join(shoRoot, 'test', 'fixtures', 'sho-walkthrough-runbook.md');
+const RUNBOOK_REAL = path.join(shoRoot, 'docs', 'sho-authoring-walkthrough-2026-12.md');
 const EXPORTER = path.join(shoRoot, 'bin', 'sho-ops-manual-export.cjs');
 const MANUAL_ID = 'sho-authoring-walkthrough';
+
+// resolveRunbook uses the real SHO authoring walkthrough when it is on the
+// checkout, and the synthetic fixture otherwise. The receipt records which one
+// was read, so a partner cannot mistake the fixture for the real document.
+function resolveRunbook() {
+  if (fs.existsSync(RUNBOOK_REAL)) return { path: RUNBOOK_REAL, kind: 'real' };
+  return { path: RUNBOOK_FIXTURE, kind: 'fixture' };
+}
 
 function usage() {
   return 'usage: node scripts/tei-sho-ops-manual-roundtrip-p0.cjs --tei <absolute-path-to-TEI-checkout> [--keep]\n' +
@@ -89,13 +98,14 @@ function roundTrip(args) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-tei-ops-manual-'));
   try {
     // ---- 1. Real SHO exporter: runbook -> manual + identity receipt -------
+    const runbook = resolveRunbook();
     const manualPath = path.join(tmp, 'manual.ops.md');
     const receiptPath = path.join(tmp, 'receipt.json');
-    execute(process.execPath, [EXPORTER, RUNBOOK, '--verified-at', '2026-12-05',
+    execute(process.execPath, [EXPORTER, runbook.path, '--verified-at', '2026-12-05',
       '--out', manualPath, '--receipt', receiptPath], shoRoot);
     const manual = fs.readFileSync(manualPath, 'utf8');
     const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
-    const runbookBytes = fs.readFileSync(RUNBOOK);
+    const runbookBytes = fs.readFileSync(runbook.path);
     if (receipt.schemaVersion !== 'sho.ops-manual.export-receipt/v0') {
       throw new Error('unexpected receipt schema: ' + receipt.schemaVersion);
     }
@@ -152,7 +162,8 @@ function roundTrip(args) {
     return {
       kind: 'sho-tei-ops-manual-roundtrip-receipt',
       teiHead,
-      shoFixture: path.relative(shoRoot, RUNBOOK),
+      shoRunbook: path.relative(shoRoot, runbook.path),
+      runbookKind: runbook.kind,
       manualId: MANUAL_ID,
       manualDigest: receipt.manualDigest,
       runbookDigest: receipt.runbookDigest,
@@ -167,14 +178,16 @@ function roundTrip(args) {
         teiStatedManualWithoutApplication: stated
       },
       claims: {
-        realRunbookUsed: false,
+        realRunbookUsed: runbook.kind === 'real',
         shoWriterSaved: false,
         meaningAcceptedByOwner: false,
         teiStudioEmbedded: false,
         productE2E: false
       },
       notRun: [
-        '実手順書（docs/sho-authoring-walkthrough-2026-12.md は origin/main 未統合）',
+        ...(runbook.kind === 'fixture'
+          ? ['実手順書（docs/sho-authoring-walkthrough-2026-12.md は origin/main 未統合）']
+          : []),
         'SHO Writer での保存とレビュー単位',
         '実DB・実Commandの挙動',
         'Owner による意味受理'
@@ -205,5 +218,6 @@ function main(argv) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 module.exports = { countSteps };
+
 
 
