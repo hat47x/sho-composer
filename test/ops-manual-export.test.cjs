@@ -17,6 +17,7 @@ const { spawnSync } = require('node:child_process');
 
 const shoRoot = path.resolve(__dirname, '..');
 const EXPORTER = path.join(shoRoot, 'bin', 'sho-ops-manual-export.cjs');
+const EDIT = path.join(shoRoot, 'bin', 'sho-edit.cjs');
 const RUNBOOK = path.join(shoRoot, 'test', 'fixtures', 'sho-walkthrough-runbook.md');
 
 const run = args => spawnSync(process.execPath, [EXPORTER, ...args], { encoding: 'utf8', windowsHide: true });
@@ -168,4 +169,31 @@ test('OMX08 an unwritable receipt path is an IO failure, not a success', () => {
   const result = run([RUNBOOK, '--receipt', dir]);
   assert.equal(result.status, 5, String(result.stderr));
   assert.match(result.stderr, /io:/);
+});
+
+// The identity mapping is verified against SHO's own document profile: the
+// digest the SHO editor reports for a saved document is the digest the
+// exporter's receipt names as runbookDigest.
+test('OMX09 the receipt runbookDigest is the SHO document source digest', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-ops-manual-identity-'));
+  try {
+    const documentPath = path.join(work, 'runbook.md');
+    fs.copyFileSync(RUNBOOK, documentPath);
+    const opened = spawnSync(process.execPath, [EDIT, 'open', documentPath], { encoding: 'utf8', windowsHide: true });
+    assert.equal(opened.status, 0, String(opened.stderr));
+    const profile = JSON.parse(opened.stdout);
+    assert.equal(profile.kind, 'sho-g2-document-profile');
+    const diskDigest = profile.disk.sha256;
+    assert.match(diskDigest, /^[0-9a-f]{64}$/);
+    const receiptPath = path.join(work, 'receipt.json');
+    const exported = run([documentPath, '--verified-at', '2026-12-05', '--receipt', receiptPath]);
+    assert.equal(exported.status, 0, String(exported.stderr));
+    const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
+    assert.equal(receipt.runbookDigest, 'sha256:' + diskDigest,
+      'the exporter must digest the same bytes the SHO document profile read');
+    const digest = bytes => 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex');
+    assert.equal(receipt.manualDigest, digest(Buffer.from(exported.stdout, 'utf8')));
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 });
