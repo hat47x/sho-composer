@@ -78,5 +78,6 @@ node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <p
 
 - `scripts/tei-sho-ops-manual-roundtrip-p0.cjs` が、fixture runbook を export（`--receipt`）し、TEI の pin 済み checkout で `tei operations-manual -root <exported> -workspace reference/workspace` を実行する。
 - **`receipt.manualDigest` = TEI の `artifactDigest`** を比較し、TEI が step 数と `manual-without-application` を述べることを確認する。
-- これは **synthetic runbook**（`test/fixtures/sho-walkthrough-runbook.md`）での一巡であり、実手順書・SHO Writer保存・実DB・意味受理を実行したとは主張しない（receipt の claims はすべて false）。
-- TEI の pin は、`tei operations-manual` を最初に含む main の merge commit（TEI PR #8147 = `6f26ff49c`）に固定する。実手順書 `docs/sho-authoring-walkthrough-2026-12.md` は SHO の origin/main に未統合のため、実文書での一巡は [sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
+- runner は **実手順書を自動で優先する**：`docs/sho-authoring-walkthrough-2026-12.md` が checkout に在ればそれを読み（receipt の `runbookKind: "real"`・`claims.realRunbookUsed: true`）、無ければ synthetic fixture を読む（`runbookKind: "fixture"`・`realRunbookUsed: false`・`notRun` に「実手順書は未統合」）。workflowはreceiptの `runbookKind` とclaimsの整合を検証する。
+- したがって実手順書が SHO の origin/main に載れば、**同じworkflowが自動で実文書の一巡を実行する**。現時点では未統合のため fixture で一巡し、SHO Writer保存・実DB・意味受理は実行しない（claims はそれら false）。
+- TEI の pin は、`tei operations-manual` を最初に含む main の merge commit（TEI PR #8147 = `6f26ff49c`）に固定する。
