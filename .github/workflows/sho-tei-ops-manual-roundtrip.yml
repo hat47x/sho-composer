@@ -30,6 +30,7 @@ on:
       - scripts/tei-sho-ops-manual-roundtrip-p0.cjs
       - bin/sho-ops-manual-export.cjs
       - test/fixtures/sho-walkthrough-runbook.md
+      - docs/sho-authoring-walkthrough-2026-12.md
       - package.json
   pull_request:
     branches: [main]
@@ -38,6 +39,7 @@ on:
       - scripts/tei-sho-ops-manual-roundtrip-p0.cjs
       - bin/sho-ops-manual-export.cjs
       - test/fixtures/sho-walkthrough-runbook.md
+      - docs/sho-authoring-walkthrough-2026-12.md
       - package.json
   workflow_dispatch:
 
