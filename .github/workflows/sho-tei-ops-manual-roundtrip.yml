@@ -1,0 +1,141 @@
+name: SHO to TEI operation-manual round trip (synthetic runbook)
+
+# Cross-repository qualification for the SHO -> TEI operation-manual path.
+#
+# This job runs the REAL SHO exporter and the REAL TEI CLI against ONE synthetic
+# runbook in a single attempt:
+#
+#   SHO bin/sho-ops-manual-export.cjs --receipt
+#     -> TEI `tei operations-manual -root <exported> -workspace reference/workspace`
+#     -> the TEI artifactDigest and the SHO receipt manualDigest are compared.
+#
+# The runner is scripts/tei-sho-ops-manual-roundtrip-p0.cjs in this repository,
+# and it clones the TEI side at a PINNED commit. The pin is deliberately not
+# "latest": moving it is a reviewed change that must be justified in the PR.
+#
+# What a green job proves: this SHO commit exports a manual that TEI's pinned
+# commit reads, states the missing application, and reports the same artifact
+# digest the exporter receipt names. It uses the synthetic walkthrough fixture,
+# NOT the real runbook (which is not on SHO main yet), and it does not save
+# through SHO Writer, touch a database, or accept meaning.
+#
+# What it does NOT prove: Owner meaning acceptance, SHO Writer save/review
+# identity, real-DB behaviour, TEI Studio embedding, or delivery.
+
+on:
+  push:
+    branches: [feat/tei-ops-manual-roundtrip-20261210]
+    paths:
+      - .github/workflows/sho-tei-ops-manual-roundtrip.yml
+      - scripts/tei-sho-ops-manual-roundtrip-p0.cjs
+      - bin/sho-ops-manual-export.cjs
+      - test/fixtures/sho-walkthrough-runbook.md
+      - package.json
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/sho-tei-ops-manual-roundtrip.yml
+      - scripts/tei-sho-ops-manual-roundtrip-p0.cjs
+      - bin/sho-ops-manual-export.cjs
+      - test/fixtures/sho-walkthrough-runbook.md
+      - package.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sho-tei-ops-manual-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Test-only pin. Update it only with a PR that states why, and re-read the
+  # receipt from the new pair before moving it. Never follow "latest" implicitly.
+  # This pin is the head of the TEI PR that first ships `tei operations-manual`\n  # (#7965/#8125, PR #8147). It is reachable from that public branch; once the\n  # PR is merged, a follow-up moves the pin to the merged main commit.
+  TEI_PIN: '83acf75b991884e2366e234a25e78cb6d78795da'
+  TEI_REPO: 'hat47x/tei-platform'
+
+jobs:
+  roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact SHO candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install exact pinned SHO dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Clone the pinned public TEI commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          tei="${RUNNER_TEMP:?}/tei-pinned"
+          git clone --quiet --no-checkout "https://github.com/${TEI_REPO}.git" "$tei"
+          git -C "$tei" checkout --quiet "${TEI_PIN}"
+          test "$(git -C "$tei" rev-parse HEAD)" = "${TEI_PIN}"
+          test -f "$tei/cmd/tei/main.go"
+          test -f "$tei/go.mod"
+          printf 'tei=%s\n' "$tei" >> "$GITHUB_ENV"
+
+      - name: Run the real cross-repository operation-manual round trip
+        id: roundtrip
+        shell: bash
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          receipt="${RUNNER_TEMP:?}/ops-manual-roundtrip-receipt.json"
+          node scripts/tei-sho-ops-manual-roundtrip-p0.cjs --tei "$tei" > "$receipt"
+          cat "$receipt"
+          printf 'receipt=%s\n' "$receipt" >> "$GITHUB_OUTPUT"
+
+      - name: Assert the receipt keeps its claim ceilings
+        shell: bash
+        env:
+          RECEIPT: ${{ steps.roundtrip.outputs.receipt }}
+          TEI_PIN: ${{ env.TEI_PIN }}
+          EXPECTED_SHO_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 - "$RECEIPT" "$TEI_PIN" "$EXPECTED_SHO_HEAD" <<'PY'
+          import json, pathlib, sys
+          receipt = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8-sig'))
+          tei_pin, sho_head = sys.argv[2], sys.argv[3]
+          assert receipt['kind'] == 'sho-tei-ops-manual-roundtrip-receipt', receipt['kind']
+          assert receipt['teiHead'] == tei_pin, (receipt['teiHead'], tei_pin)
+          assert receipt['manualId'] == 'sho-authoring-walkthrough', receipt['manualId']
+          checks = receipt['checks']
+          required = {
+              'shoExportProducedManual', 'receiptDigestsMatchBytes', 'teiReadManual',
+              'teiStepCountMatchesBytes', 'teiArtifactDigestMatchesReceipt',
+              'teiStatedManualWithoutApplication',
+          }
+          assert required <= set(checks), sorted(required - set(checks))
+          for name, value in checks.items():
+              assert value is True, f'check {name} is not true'
+          for name, value in receipt['claims'].items():
+              assert value is False, f'claim {name} became true'
+          not_run = receipt['notRun']
+          assert any('実手順書' in item for item in not_run), not_run
+          assert any('意味受理' in item for item in not_run), not_run
+          print('ops-manual round-trip receipt verified at the pinned pair; '
+                'synthetic runbook, no Writer save, no database, no meaning acceptance')
+          PY
+
+      - name: Upload the receipt even on failure
+        if: ${{ always() && steps.roundtrip.outputs.receipt != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sho-tei-ops-manual-roundtrip
+          path: ${{ steps.roundtrip.outputs.receipt }}
+          if-no-files-found: warn
+          retention-days: 7
