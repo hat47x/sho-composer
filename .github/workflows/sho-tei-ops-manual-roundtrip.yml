@@ -51,8 +51,8 @@ concurrency:
 env:
   # Test-only pin. Update it only with a PR that states why, and re-read the
   # receipt from the new pair before moving it. Never follow "latest" implicitly.
-  # This pin is the head of the TEI PR that first ships `tei operations-manual`\n  # (#7965/#8125, PR #8147). It is reachable from that public branch; once the\n  # PR is merged, a follow-up moves the pin to the merged main commit.
-  TEI_PIN: '83acf75b991884e2366e234a25e78cb6d78795da'
+  # This pin is the main merge commit of TEI PR #8147, the first commit on main\n  # that ships `tei operations-manual` (#7965/#8125).
+  TEI_PIN: '6f26ff49c46f8f9303f988be7004b3507d5c8cc8'
   TEI_REPO: 'hat47x/tei-platform'
 
 jobs:

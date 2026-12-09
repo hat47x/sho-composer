@@ -79,4 +79,4 @@ node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <p
 - `scripts/tei-sho-ops-manual-roundtrip-p0.cjs` が、fixture runbook を export（`--receipt`）し、TEI の pin 済み checkout で `tei operations-manual -root <exported> -workspace reference/workspace` を実行する。
 - **`receipt.manualDigest` = TEI の `artifactDigest`** を比較し、TEI が step 数と `manual-without-application` を述べることを確認する。
 - これは **synthetic runbook**（`test/fixtures/sho-walkthrough-runbook.md`）での一巡であり、実手順書・SHO Writer保存・実DB・意味受理を実行したとは主張しない（receipt の claims はすべて false）。
-- TEI の pin は、`tei operations-manual` を最初に含む commit に固定する。実手順書 `docs/sho-authoring-walkthrough-2026-12.md` は origin/main 未統合のため、実文書での一巡は [sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
+- TEI の pin は、`tei operations-manual` を最初に含む main の merge commit（TEI PR #8147 = `6f26ff49c`）に固定する。実手順書 `docs/sho-authoring-walkthrough-2026-12.md` は SHO の origin/main に未統合のため、実文書での一巡は [sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
