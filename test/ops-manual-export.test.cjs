@@ -47,7 +47,8 @@ test('OMX01 exports one step per section with the expected action kind', () => {
   assert.equal(result.status, 0, String(result.stderr));
   const manual = result.stdout;
   assert.ok(manual.startsWith('---\nmanual: sho-authoring-walkthrough\n'), 'frontmatter must name the manual');
-  assert.ok(manual.includes('verified-by: sho-runbook-test'), 'the runbook test is named as the verifier');
+  assert.ok(manual.includes('status: exported'), 'the manual names its provenance, not a review state');
+  assert.ok(!manual.includes('verified-by:'), 'the exporter records no verification claim');
   assert.ok(manual.includes('verified-at: 2026-12-05'), 'the caller date must be carried verbatim');
   assert.ok(!manual.includes('\napplication:'), 'SHO steps are not a TEI Application, so no application is invented');
   assert.equal(procedureTitles(manual).length, 8, 'the eight command-bearing sections are exported');
@@ -131,9 +132,9 @@ test('OMX06 --receipt maps the manual digest to the runbook digest', () => {
     const result = run([RUNBOOK, '--verified-at', '2026-12-05', '--receipt', receiptPath]);
     assert.equal(result.status, 0, String(result.stderr));
     const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
-    assert.equal(receipt.schemaVersion, 'sho.ops-manual.export-receipt/v0');
+    assert.equal(receipt.schemaVersion, 'sho.ops-manual.export-receipt/v1');
     assert.equal(receipt.manual, 'sho-authoring-walkthrough');
-    assert.equal(receipt.verifiedBy, 'sho-runbook-test');
+    assert.equal(receipt.producedBy, 'sho-ops-manual-exporter');
     assert.equal(receipt.verifiedAt, '2026-12-05');
     const digest = bytes => 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex');
     assert.equal(receipt.manualDigest, digest(Buffer.from(result.stdout, 'utf8')),
@@ -196,4 +197,15 @@ test('OMX09 the receipt runbookDigest is the SHO document source digest', () => 
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
+});
+
+// OMX10 the export names its projection loss: sections without a mapped
+// command are counted on stderr, not silently dropped.
+test('OMX10 the export names the sections it does not export', () => {
+  const result = run([RUNBOOK]);
+  assert.equal(result.status, 0, String(result.stderr));
+  // The fixture has 10 '##' sections; 8 name a SHO/TEI command and are exported,
+  // 2 explain limitations and are not. The note names the loss either way.
+  assert.match(result.stderr, /note: 2 of 10 sections name no SHO\/TEI command/,
+    'the unmapped sections must be named, not dropped silently');
 });

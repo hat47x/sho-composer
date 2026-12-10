@@ -35,7 +35,7 @@ const EXIT_USAGE = 2;
 const EXIT_IO = 5;
 
 const MANUAL_ID = 'sho-authoring-walkthrough';
-const RECEIPT_SCHEMA = 'sho.ops-manual.export-receipt/v0';
+const RECEIPT_SCHEMA = 'sho.ops-manual.export-receipt/v1';
 const STEP_HEADER = '| step id | action | expect | note |';
 const STEP_DIVIDER = '| --- | --- | --- | --- |';
 
@@ -56,9 +56,14 @@ function usage() {
   return 'usage: node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <path>] [--receipt <path>]\n' +
     '\n' +
     'Reads one SHO runbook and writes the TEI *.ops.md operation-manual form.\n' +
-    'No command in the runbook is executed and no meaning is accepted.\n' +
+    'The export is a projection: one step per section that names a SHO or TEI\n' +
+    'command (the section\'s last mapped command wins); prose, conditions and\n' +
+    'side effects are not exported, and sections without a mapped command are\n' +
+    'named on stderr. No command in the runbook is executed and no meaning is\n' +
+    'accepted.\n' +
     '--receipt writes the identity mapping between the exported manual bytes and\n' +
-    'the runbook bytes that were read: manualDigest and runbookDigest.\n';
+    'the runbook bytes that were read: manualDigest and runbookDigest. It names\n' +
+    'the producing tool, not a reviewer.\n';
 }
 
 function parseArgs(argv) {
@@ -134,13 +139,17 @@ function mapCommand(line) {
   return null;
 }
 
-// parseRunbook returns the title and the sections that have at least one
-// mapped command. Section without a mapped command are not exported: a section
-// that only explains a limitation states no operation.
+// parseRunbook returns the title, the sections that have at least one mapped
+// command, and the total number of sections. Sections without a mapped command
+// are not exported: a section that only explains a limitation states no
+// operation. The caller reports the projection loss (totalSections minus the
+// exported sections) so a reader cannot mistake the manual for the whole
+// runbook.
 function parseRunbook(text) {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   let title = '';
   const sections = [];
+  let totalSections = 0;
   let section = null;
   let fence = null;
   let commands = [];
@@ -178,11 +187,12 @@ function parseRunbook(text) {
     if (trimmed.startsWith('## ')) {
       finishSection();
       section = trimmed.slice(3).trim();
+      totalSections++;
       continue;
     }
   }
   finishSection();
-  return { title, sections };
+  return { title, sections, totalSections };
 }
 
 // exportManual renders the manual. The output is deterministic: the same input
@@ -191,7 +201,7 @@ function exportManual(runbook, options) {
   const { title, sections } = parseRunbook(runbook);
   if (title === '') throw new InputError('the runbook has no H1 title');
   if (sections.length === 0) throw new InputError('no section carries a SHO or TEI command');
-  const frontmatter = ['---', 'manual: ' + MANUAL_ID, 'title: ' + title, 'status: current', 'verified-by: sho-runbook-test'];
+  const frontmatter = ['---', 'manual: ' + MANUAL_ID, 'title: ' + title, 'status: exported'];
   if (options.verifiedAt !== '') frontmatter.push('verified-at: ' + options.verifiedAt);
   frontmatter.push('---', '');
   const body = [];
@@ -223,15 +233,19 @@ function digestOf(bytes) {
 // buildReceipt maps the exported manual bytes to the runbook bytes that were
 // read. The two digests are the identity mapping: the runbook digest is the one
 // a SHO document revision records for the same Source, and the manual digest is
-// what TEI's `tei operations-manual` reports as artifactDigest. The receipt
-// claims no acceptance.
-function buildReceipt(runbook, manual, options) {
+// what TEI's `tei operations-manual` reports as artifactDigest. Both digests
+// are computed from the raw bytes as they are on disk, so a non-UTF-8 byte
+// sequence still digests to the file's own content. The receipt claims no
+// acceptance: producedBy names the tool that wrote the receipt, not a
+// reviewer, and verified-at is carried verbatim only when the caller supplies a
+// date that is backed by real verification evidence.
+function buildReceipt(runbookBytes, manual, options) {
   const receipt = {
     schemaVersion: RECEIPT_SCHEMA,
     manual: MANUAL_ID,
     manualDigest: digestOf(Buffer.from(manual, 'utf8')),
-    runbookDigest: digestOf(Buffer.from(runbook, 'utf8')),
-    verifiedBy: 'sho-runbook-test'
+    runbookDigest: digestOf(runbookBytes),
+    producedBy: 'sho-ops-manual-exporter'
   };
   if (options.verifiedAt !== '') receipt.verifiedAt = options.verifiedAt;
   return receipt;
@@ -249,19 +263,33 @@ function main(argv) {
     process.stderr.write(String(error.message) + '\n\n' + usage());
     return EXIT_USAGE;
   }
-  let runbook;
+  let runbookBytes;
   try {
-    runbook = fs.readFileSync(args.runbook, 'utf8');
+    runbookBytes = fs.readFileSync(args.runbook);
   } catch (error) {
     process.stderr.write('io: the runbook could not be read\n');
     return EXIT_IO;
   }
+  // The digest is taken from the raw bytes as they are on disk; the text is
+  // only the parser's view. A file that is not valid UTF-8 still digests to
+  // its own content.
+  const runbook = runbookBytes.toString('utf8');
   let manual;
   try {
     manual = exportManual(runbook, args);
   } catch (error) {
     process.stderr.write('invalid-input: ' + String(error.message) + '\n');
     return EXIT_USAGE;
+  }
+  // The export is a projection: one step per section that names a SHO or TEI
+  // command (the section's last mapped command wins). Prose, conditions and
+  // side effects inside the runbook are not exported, and the loss is named so
+  // a reader cannot mistake the manual for the whole runbook.
+  const parsed = parseRunbook(runbook);
+  const unmapped = parsed.totalSections - parsed.sections.length;
+  if (unmapped > 0) {
+    process.stderr.write('note: ' + unmapped + ' of ' + parsed.totalSections +
+      ' sections name no SHO/TEI command; their prose is not exported\n');
   }
   if (args.out === '') {
     process.stdout.write(manual);
@@ -277,7 +305,7 @@ function main(argv) {
   if (args.receipt === '') return EXIT_OK;
   let receiptText;
   try {
-    receiptText = JSON.stringify(buildReceipt(runbook, manual, args), null, 2) + '\n';
+    receiptText = JSON.stringify(buildReceipt(runbookBytes, manual, args), null, 2) + '\n';
   } catch (error) {
     process.stderr.write('io: the receipt could not be built\n');
     return EXIT_IO;
