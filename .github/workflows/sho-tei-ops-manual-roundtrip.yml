@@ -164,12 +164,76 @@ jobs:
                 % receipt['shoRunbook'])
           PY
 
-      - name: Upload the receipt even on failure
-        if: ${{ always() && steps.roundtrip.outputs.receipt != '' }}
+      - name: Run the Writer-save review-record demonstration (D9)
+        id: review
+        shell: bash
+        env:
+          GOTMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          review_dir="${RUNNER_TEMP:?}/review-records"
+          receipt="${RUNNER_TEMP:?}/ops-manual-review-p1-receipt.json"
+          node scripts/sho-ops-manual-review-p1.cjs --tei "$tei" --review-dir "$review_dir" > "$receipt"
+          cat "$receipt"
+          printf 'receipt=%s\n' "$receipt" >> "$GITHUB_OUTPUT"
+          printf 'review_dir=%s\n' "$review_dir" >> "$GITHUB_OUTPUT"
+
+      - name: Assert the review records bind their evidence and keep revisions
+        shell: bash
+        env:
+          RECEIPT: ${{ steps.review.outputs.receipt }}
+          REVIEW_DIR: ${{ steps.review.outputs.review_dir }}
+          TEI_PIN: ${{ env.TEI_PIN }}
+        run: |
+          set -euo pipefail
+          sho_head="$(git rev-parse HEAD)"
+          python3 - "$RECEIPT" "$REVIEW_DIR" "$TEI_PIN" "$sho_head" <<'PY'
+          import json, pathlib, sys
+          receipt = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8-sig'))
+          review_dir, tei_pin, sho_head = sys.argv[2], sys.argv[3], sys.argv[4]
+          assert receipt['kind'] == 'sho-ops-manual-review-p1-receipt', receipt['kind']
+          assert receipt['shoHead'] == sho_head, (receipt['shoHead'], sho_head)
+          assert receipt['teiHead'] == tei_pin, (receipt['teiHead'], tei_pin)
+          assert receipt['claims']['writerSaved'] is True
+          assert receipt['claims']['reviewRecordKept'] is True
+          assert receipt['claims']['meaningAcceptedByOwner'] is False
+          reviews = receipt['reviews']
+          assert [r['revision'] for r in reviews] == [1, 2], reviews
+          digests = set()
+          for review in reviews:
+              record = json.loads(pathlib.Path(review['recordFile']).read_text(encoding='utf-8-sig'))
+              assert record['schemaVersion'] == 'sho.ops-manual.review-record/v0', record['schemaVersion']
+              assert record['revision'] == review['revision']
+              assert record['shoHead'] == sho_head, (record['shoHead'], sho_head)
+              assert record['teiHead'] == tei_pin, (record['teiHead'], tei_pin)
+              # The record binds all three digests: the saved runbook bytes,
+              # the exported manual bytes, and the digest TEI reported.
+              assert record['runbookDigest'] == review['runbookDigest']
+              assert record['manualDigest'] == review['manualDigest']
+              assert record['artifactDigest'] == review['artifactDigest']
+              assert record['manualDigest'] == record['artifactDigest']
+              assert record['claims']['meaningAcceptedByOwner'] is False
+              assert record['claims']['writerSaved'] is True
+              digests.add(review['runbookDigest'])
+          # The two saves changed the document, so the two records bind
+          # different runbook digests while the first record file stayed
+          # byte-for-byte (the runner refuses to overwrite it).
+          assert len(digests) == 2, digests
+          kept = sorted(pathlib.Path(review_dir).glob('review-*.json'))
+          assert len(kept) == 2, [p.name for p in kept]
+          print('Writer-save review records verified: two revisions, first kept, '
+                'identity digests bound to the pinned pair')
+          PY
+
+      - name: Upload the receipts and review records even on failure
+        if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sho-tei-ops-manual-roundtrip
-          path: ${{ steps.roundtrip.outputs.receipt }}
+          path: |
+            ${{ runner.temp }}/ops-manual-roundtrip-receipt.json
+            ${{ runner.temp }}/ops-manual-review-p1-receipt.json
+            ${{ runner.temp }}/review-records/
           if-no-files-found: warn
           # The receipt is the durable evidence that binds the exported manual's
           # digest to the runbook's digest and to the exact SHO/TEI commits. A
