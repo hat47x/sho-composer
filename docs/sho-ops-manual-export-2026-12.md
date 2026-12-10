@@ -70,7 +70,18 @@ node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <p
 - 実手順書 `docs/sho-authoring-walkthrough-2026-12.md` は SHO #68 で origin/main に統合済み。roundtrip workflow（下節）が**実文書を必須**として一巡をCI実行する（fixture への切替は失敗扱い）。
 ## 次の段階
 
-SHO Writer での保存→保存後の document profile→export→TEI 読取り→review record（両digest・SHO/TEI の SHA・実行ID を結ぶ記録）の一巡を実証する。作業は [sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
+## Writer保存→review record の一巡（D9実証、CI）
+
+roundtrip workflow が **Writer保存の経路**も実証する（`scripts/sho-ops-manual-review-p1.cjs`）。実手順書の**写し**に対して `sho-edit open`（保存前profile）→ `sho-doc save --note`（保存receipt）→ `sho-edit open`（保存後profile、digest変化を断言）→ export（保存後bytesのdigestをreceiptが持つ）→ TEI読取り（artifactDigest一致）→ **review record**（`src/ops-manual-review-record.cjs`）。
+
+- review record（`sho.ops-manual.review-record/v0`）は revision・reviewScope・SHO/TEI のSHA・両digest・artifactDigest・runId を束ねる。**保存のたびに revision が上がり、旧recordは上書きされず保持される**（上書きは拒否される）。
+- claims: `writerSaved`/`reviewRecordKept` はこの経路が確立する事実、`meaningAcceptedByOwner` は false のまま（Owner受理は別）。ceiling を超える値は module が拒否する。
+- workflow は 2 revision（保存2回・digestが異なる）の生成・旧record保持・digest束縛・SHO/TEI SHA一致を検証し、record を90日artifactに保持する。
+- 意味受理・複数レビュアーの運用・実DB・実組込みは未実行（notRun に明示）。
+
+## 次の段階
+
+保存→export→TEI→review record の一巡は実証済み（上節）。残るは review record を運用のレビュー単位（複数レビュアー・受理状態）へ広げる設計で、[sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
 
 ## クロス製品の一巡（実文書、CI）
 
