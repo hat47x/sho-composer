@@ -9,8 +9,8 @@ TEI 側の設計は TEI リポジトリの `plan/design/OPERATION_MANUAL_AS_KNOW
 node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <path>] [--receipt <path>]
 ```
 
-- 入力の Markdown を読み、frontmatter（`manual`・`title`・`status`・`verified-by`、任意の `verified-at`）と、節ごとの `tei-ops-step` 表を書く。
-- 節（`## `）ごとに**コマンドを持つ節だけ**を1 stepにする。step の action は、その節で最後に現れる対応コマンドから決める。
+- 入力の Markdown を読み、frontmatter（`manual`・`title`・`status: exported`、指定時のみ `verified-at`）と、節ごとの `tei-ops-step` 表を書く。`verified-by` は**書かない**（この書き出しが検証・受理の証跡を持たないため）。
+- 節（`## `）ごとに**コマンドを持つ節だけ**を1 stepにする。step の action は、その節で最後に現れる対応コマンドから決める。**出力は投影である**：節の散文・条件・副作用は写さず、コマンドを持たない節は書き出さない。落ちた節は stderr に件数付きで列挙する（`note: N of M sections ...`）。
 - 出力は決定的である。同じ入力と同じフラグからは同じバイト列になる。
 - 何も実行しない。入力の Markdown を読み、テキストを書くだけである。
 
@@ -20,20 +20,20 @@ node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <p
 
 ```json
 {
-  "schemaVersion": "sho.ops-manual.export-receipt/v0",
+  "schemaVersion": "sho.ops-manual.export-receipt/v1",
   "manual": "sho-authoring-walkthrough",
   "manualDigest": "sha256:...",
   "runbookDigest": "sha256:...",
-  "verifiedBy": "sho-runbook-test",
+  "producedBy": "sho-ops-manual-exporter",
   "verifiedAt": "<--verified-at の値（指定時のみ）>"
 }
 ```
 
-- `runbookDigest` は入力 runbook の bytes の SHA-256。SHO の保存 Source・固定版が同じ bytes に対して記録する revision digest と突き合わせるための値である。
+- `runbookDigest` は入力 runbook の**生の bytes**（ディスク上のそのまま。UTF-8 でなくても digest はファイル自身の内容）の SHA-256。SHO の保存 Source・固定版が同じ bytes に対して記録する revision digest と突き合わせるための値である。
 - `runbookDigest` は SHO の document profile（`bin/sho-edit.cjs open` が返す `disk.sha256`）と同じ bytes の digest であることを試験（OMX09）で固定している。
 - `manualDigest` は書き出した `*.ops.md` の bytes の SHA-256。TEI の `tei operations-manual` が `artifactDigest` として返す値と同じ綴り（`sha256:`）である。
 - manual 自身の stdout は手順書の bytes のまま（receipt を書いた通知は stderr）。`--out` と併用でき、同じ入力・同じフラグからは同じ receipt になる。
-- receipt は **identity の対応**だけを述べる。レビュー済み・現在・完全・意味受理を主張しない。
+- `producedBy` は receipt を書いた**道具**の名前であり、レビュアーではない。receipt は **identity の対応**だけを述べる。レビュー済み・現在・完全・意味受理を主張しない。
 
 **対応の形（設計）**: SHO で文書を保存したときの Source revision digest = receipt の `runbookDigest`。SHO から export した manual を TEI が読んだときの `artifactDigest` = receipt の `manualDigest`。したがって「SHO のどの保存版から、どの manual が生まれたか」を、両製品の受理を混ぜずに突き合わせられる。実手順書が main に載った後の一巡（SHO Writer で保存→export→TEIで読む）は [sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
 ## コマンドと action の対応
@@ -53,7 +53,7 @@ node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <p
 
 ## 何を主張しないか
 
-- 書き出した手順書がレビュー済み・現在・完全であることは主張しない。`verified-by` は元の手順書を実行する SHO の runbook 試験の名前であり、`verified-at` は呼び出し側が渡した日付である。
+- 書き出した手順書がレビュー済み・現在・完全・意味受理されたことは主張しない。`status: exported` は出所（書き出し物であること）を示すメタデータであり、TEI の受理状態ではない。`verified-by` は書かない。`verified-at` は、呼び出し側が**実検証の証跡のある**日付を渡したときだけ載る（roundtrip のCIは渡さない）。
 - 元の手順書の散文は写さない。step の note は `-` であり、条件や意図を推測しない。
 - 実行・Effect・保存・受理を確かめない。エクスポートは読取りとテキスト出力だけである。
 
@@ -65,19 +65,19 @@ node bin/sho-ops-manual-export.cjs <runbook.md> [--verified-at <date>] [--out <p
 
 ## 実測（2026-12-09）
 
-- `node --test test/ops-manual-export.test.cjs` = 9件 pass（節数・action・4列・決定性・終了コード・`--out`・receipt の digest 対応・SHO document profile との digest 一致）。
+- `node --test test/ops-manual-export.test.cjs` = 10件 pass（節数・action・4列・決定性・終了コード・`--out`・receipt の digest 対応・SHO document profile との digest 一致・**投影損失の明示**）。
 - このリポジトリの試験入力を書き出した `sho.ops.md` を、TEIの `tei operations-manual -workspace reference/workspace` で読んだ結果: 手順書1冊・step 8、checks 1（`manual-without-application`）、`undesigned-action` 候補8件、生成シナリオ0件、`notGenerated` 8件（`manual-application-not-comparable`）。**TEIはSHOの操作を意味として取り込まず、運用の事実として発掘した。**
-- 未確認: 実リポジトリの手順書 `docs/sho-authoring-walkthrough-2026-12.md` はこの書き出し時点で main に無いため、実手順書でのエクスポートは未実施（試験入力は同手順書のコマンド行の写し）。TEI側の双方向検査・生成試験・生成AIの根拠は、TEIリポジトリのPRで実測している。
+- 実手順書 `docs/sho-authoring-walkthrough-2026-12.md` は SHO #68 で origin/main に統合済み。roundtrip workflow（下節）が**実文書を必須**として一巡をCI実行する（fixture への切替は失敗扱い）。
 ## 次の段階
 
-実手順書が main にある状態でエクスポートし、TEI の `tei operations-manual` に渡して、双方向検査・仕様発掘・生成試験・生成AIの根拠を読む。SHO Writer と保存・レビュー単位を対応づける作業は [sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
+SHO Writer での保存→保存後の document profile→export→TEI 読取り→review record（両digest・SHO/TEI の SHA・実行ID を結ぶ記録）の一巡を実証する。作業は [sho-composer #61](https://github.com/hat47x/sho-composer/issues/61) で追跡する。
 
-## クロス製品の一巡（synthetic runbook、CI）
+## クロス製品の一巡（実文書、CI）
 
-専用workflow `SHO to TEI operation-manual round trip (synthetic runbook)` が、**実SHO exporter** と **実TEI CLI** を1回の実行で往復させる。
+専用workflow `SHO to TEI operation-manual round trip` が、**実SHO exporter** と **実TEI CLI** を1回の実行で往復させる。
 
-- `scripts/tei-sho-ops-manual-roundtrip-p0.cjs` が、fixture runbook を export（`--receipt`）し、TEI の pin 済み checkout で `tei operations-manual -root <exported> -workspace reference/workspace` を実行する。
+- `scripts/tei-sho-ops-manual-roundtrip-p0.cjs` が、**実手順書**（`docs/sho-authoring-walkthrough-2026-12.md`）を export（`--receipt`）し、TEI の pin 済み checkout で `tei operations-manual -root <exported> -workspace reference/workspace` を実行する。
 - **`receipt.manualDigest` = TEI の `artifactDigest`** を比較し、TEI が step 数と `manual-without-application` を述べることを確認する。
-- runner は **実手順書を自動で優先する**：`docs/sho-authoring-walkthrough-2026-12.md` が checkout に在ればそれを読み（receipt の `runbookKind: "real"`・`claims.realRunbookUsed: true`）、無ければ synthetic fixture を読む（`runbookKind: "fixture"`・`realRunbookUsed: false`・`notRun` に「実手順書は未統合」）。workflowはreceiptの `runbookKind` とclaimsの整合を検証する。
-- したがって実手順書が SHO の origin/main に載れば、**同じworkflowが自動で実文書の一巡を実行する**。現時点では未統合のため fixture で一巡し、SHO Writer保存・実DB・意味受理は実行しない（claims はそれら false）。
+- runner は実手順書を優先し（fixture は実文書が無い checkout のための後退），receipt の `runbookKind` に記録する。workflow は **`runbookKind: "real"` を必須**とし、fixture への切替を成功扱いしない。receipt は `shoHead`（この checkout の実SHA）を持ち、workflow が checkout の実SHA と突き合わせる。step 数（8）はこの文書版の独立期待として workflow が固定し、後継版は明示的に更新する。
+- 実手順書は SHO #68 で origin/main に載っている。SHO Writer保存・実DB・意味受理は実行しない（claims はそれら false、workflow が notRun の明示まで検証する）。receipt の artifact は 90 日保持する。
 - TEI の pin は、`tei operations-manual` を最初に含む main の merge commit（TEI PR #8147 = `6f26ff49c`）に固定する。

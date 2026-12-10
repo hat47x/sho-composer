@@ -3,9 +3,12 @@ name: SHO to TEI operation-manual round trip
 # Cross-repository qualification for the SHO -> TEI operation-manual path.
 #
 # This job runs the REAL SHO exporter and the REAL TEI CLI against ONE runbook in a
-# single attempt. The runner reads the REAL authoring walkthrough
-# (docs/sho-authoring-walkthrough-2026-12.md) when it is on the checkout, and the
-# synthetic fixture otherwise; the receipt records which one was read:
+# single attempt. The runbook is the REAL authoring walkthrough
+# (docs/sho-authoring-walkthrough-2026-12.md, on main since SHO #68); the receipt
+# records it as runbookKind "real" and the assertion step fails if the checkout
+# ever falls back to the synthetic fixture. The export is a projection (one step
+# per command-bearing section); prose, conditions and side effects are not
+# exported.
 #
 #   SHO bin/sho-ops-manual-export.cjs --receipt
 #     -> TEI `tei operations-manual -root <exported> -workspace reference/workspace`
@@ -15,17 +18,22 @@ name: SHO to TEI operation-manual round trip
 # and it clones the TEI side at a PINNED commit. The pin is deliberately not
 # "latest": moving it is a reviewed change that must be justified in the PR.
 #
-# What a green job proves: this SHO commit exports a manual that TEI's pinned
-# commit reads, states the missing application, and reports the same artifact
-# digest the exporter receipt names. The receipt names the runbook it read; it
-# does not save through SHO Writer, touch a database, or accept meaning.
+# What a green job proves: this SHO commit exports the real walkthrough as a
+# manual that TEI's pinned commit reads, states the missing application, and
+# reports the same artifact digest the exporter receipt names, bound to this
+# checkout's exact HEAD (receipt.shoHead). It does not save through SHO Writer,
+# touch a database, or accept meaning.
 #
 # What it does NOT prove: Owner meaning acceptance, SHO Writer save/review
 # identity, real-DB behaviour, TEI Studio embedding, or delivery.
 
 on:
+  # The qualification runs on every PR that touches the roundtrip pair or the
+  # real walkthrough, and on manual dispatch. The push branches are the
+  # branches this workflow was developed on; main is reached through PRs, so a
+  # merge to main is exercised by the PR run of the merge candidate.
   push:
-    branches: [feat/tei-ops-manual-roundtrip-20261210, feat/ops-manual-real-runbook-integration-20261210]
+    branches: [feat/tei-ops-manual-roundtrip-20261210, feat/ops-manual-real-runbook-integration-20261210, feat/ops-manual-review-p0-20261210]
     paths:
       - .github/workflows/sho-tei-ops-manual-roundtrip.yml
       - scripts/tei-sho-ops-manual-roundtrip-p0.cjs
@@ -106,17 +114,38 @@ jobs:
         env:
           RECEIPT: ${{ steps.roundtrip.outputs.receipt }}
           TEI_PIN: ${{ env.TEI_PIN }}
-          EXPECTED_SHO_HEAD: ${{ github.sha }}
         run: |
           set -euo pipefail
-          python3 - "$RECEIPT" "$TEI_PIN" "$EXPECTED_SHO_HEAD" <<'PY'
+          # The SHO side of the pair is this checkout's exact HEAD. It is read
+          # here, from the same tree the job ran in, and compared with the
+          # receipt, so a receipt cannot be replayed from another run.
+          sho_head="$(git rev-parse HEAD)"
+          python3 - "$RECEIPT" "$TEI_PIN" "$sho_head" <<'PY'
           import json, pathlib, sys
           receipt = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8-sig'))
           tei_pin, sho_head = sys.argv[2], sys.argv[3]
           assert receipt['kind'] == 'sho-tei-ops-manual-roundtrip-receipt', receipt['kind']
           assert receipt['teiHead'] == tei_pin, (receipt['teiHead'], tei_pin)
+          # The receipt must name the checkout that produced it, not another
+          # run's tree.
+          assert receipt['shoHead'] == sho_head, (receipt['shoHead'], sho_head)
           assert receipt['manualId'] == 'sho-authoring-walkthrough', receipt['manualId']
-          assert receipt['runbookKind'] in ('real', 'fixture'), receipt['runbookKind']
+          # The real authoring walkthrough is on main (SHO #68). The
+          # qualification reads it; a fixture fallback does not count as this
+          # job's evidence and fails here instead of passing quietly.
+          assert receipt['runbookKind'] == 'real', receipt['runbookKind']
+          assert receipt['claims']['realRunbookUsed'] is True
+          # The walkthrough has eight command-bearing sections. This is the
+          # independent expectation for this document version; a successor
+          # version updates this line explicitly, with its own receipt.
+          assert receipt['stepCount'] == 8, receipt['stepCount']
+          claims = receipt['claims']
+          assert set(claims) == {'realRunbookUsed', 'shoWriterSaved', 'meaningAcceptedByOwner',
+                                 'teiStudioEmbedded', 'productE2E'}, sorted(claims)
+          for name, value in claims.items():
+              if name == 'realRunbookUsed':
+                  continue
+              assert value is False, f'claim {name} became true'
           checks = receipt['checks']
           required = {
               'shoExportProducedManual', 'receiptDigestsMatchBytes', 'teiReadManual',
@@ -126,24 +155,13 @@ jobs:
           assert required <= set(checks), sorted(required - set(checks))
           for name, value in checks.items():
               assert value is True, f'check {name} is not true'
-          # The receipt names which runbook was read. When the real walkthrough
-          # is on the checkout the claim turns true; when it is not, the fixture
-          # is named and the real document stays in notRun.
-          if receipt['runbookKind'] == 'real':
-              assert receipt['claims']['realRunbookUsed'] is True
-          else:
-              assert receipt['claims']['realRunbookUsed'] is False
-              not_run = receipt['notRun']
-              assert any('実手順書' in item for item in not_run), not_run
-          for name, value in receipt['claims'].items():
-              if name == 'realRunbookUsed':
-                  continue
-              assert value is False, f'claim {name} became true'
           not_run = receipt['notRun']
+          assert any('Writer' in item for item in not_run), not_run
+          assert any('実DB' in item for item in not_run), not_run
           assert any('意味受理' in item for item in not_run), not_run
           print('ops-manual round-trip receipt verified at the pinned pair; '
-                'runbook=%s, no Writer save, no database, no meaning acceptance'
-                % receipt['runbookKind'])
+                'real runbook %s, no Writer save, no database, no meaning acceptance'
+                % receipt['shoRunbook'])
           PY
 
       - name: Upload the receipt even on failure
@@ -153,4 +171,8 @@ jobs:
           name: sho-tei-ops-manual-roundtrip
           path: ${{ steps.roundtrip.outputs.receipt }}
           if-no-files-found: warn
-          retention-days: 7
+          # The receipt is the durable evidence that binds the exported manual's
+          # digest to the runbook's digest and to the exact SHO/TEI commits. A
+          # 7-day retention would outlive the evidence's usefulness review, so
+          # the qualification keeps it for 90 days.
+          retention-days: 90

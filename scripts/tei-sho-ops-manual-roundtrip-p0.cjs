@@ -44,7 +44,12 @@ function usage() {
     '\n' +
     'Runs the real SHO exporter and the real TEI operations-manual command once and\n' +
     'checks that the manual identity the two products report is the same digest.\n' +
-    'No meaning acceptance, no real runbook, no database, no Writer save.\n';
+    'The runbook is the REAL authoring walkthrough (docs/sho-authoring-walkthrough-\n' +
+    '2026-12.md) when it is on the checkout, and the synthetic fixture otherwise;\n' +
+    'the receipt records which one was read (runbookKind). The CI job requires the\n' +
+    'real document. The export is a projection: one step per command-bearing\n' +
+    'section; prose, conditions and side effects are not exported. No meaning\n' +
+    'acceptance, no database, no Writer save.\n';
 }
 
 function parseArgs(argv) {
@@ -96,17 +101,23 @@ function roundTrip(args) {
   if (dirty !== '') throw new Error('the TEI checkout has uncommitted changes; a synthetic checkout proves nothing');
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sho-tei-ops-manual-'));
+  // The SHO side of the pair is this checkout's exact HEAD, recorded so the
+  // CI job can bind the receipt to the code that produced it.
+  const shoHead = execute('git', ['-C', shoRoot, 'rev-parse', 'HEAD'], shoRoot).trim();
   try {
     // ---- 1. Real SHO exporter: runbook -> manual + identity receipt -------
     const runbook = resolveRunbook();
     const manualPath = path.join(tmp, 'manual.ops.md');
     const receiptPath = path.join(tmp, 'receipt.json');
-    execute(process.execPath, [EXPORTER, runbook.path, '--verified-at', '2026-12-05',
+    // No --verified-at: the exporter records a verification date only when the
+    // caller supplies one backed by real verification evidence, and this
+    // attempt produces none.
+    execute(process.execPath, [EXPORTER, runbook.path,
       '--out', manualPath, '--receipt', receiptPath], shoRoot);
     const manual = fs.readFileSync(manualPath, 'utf8');
     const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'));
     const runbookBytes = fs.readFileSync(runbook.path);
-    if (receipt.schemaVersion !== 'sho.ops-manual.export-receipt/v0') {
+    if (receipt.schemaVersion !== 'sho.ops-manual.export-receipt/v1') {
       throw new Error('unexpected receipt schema: ' + receipt.schemaVersion);
     }
     if (receipt.manual !== MANUAL_ID) throw new Error('unexpected manual id: ' + receipt.manual);
@@ -162,6 +173,8 @@ function roundTrip(args) {
     return {
       kind: 'sho-tei-ops-manual-roundtrip-receipt',
       teiHead,
+      shoHead,
+      ...(process.env.GITHUB_RUN_ID ? { runId: process.env.GITHUB_RUN_ID } : {}),
       shoRunbook: path.relative(shoRoot, runbook.path),
       runbookKind: runbook.kind,
       manualId: MANUAL_ID,
