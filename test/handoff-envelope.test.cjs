@@ -1222,3 +1222,149 @@ test('G2-fix: conversationHistory.note is carried verbatim', () => {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+// #6 / algocompose SC: synthetic transport witnesses ONLY. This field name is
+// a test-local candidate, not a new Handoff schema or a Producer contract.
+// No verifier, theorem lookup, source resolution or disclosure is performed.
+const SC_FIELD = 'verificationEvidenceCandidate';
+const SC_CEILING = {
+  independentReread: true,
+  payloadMatchesTicket: true,
+  conversationHistoryIncluded: false,
+  authorityCarried: false,
+  sourceRevisionCurrent: false,
+  originalSourcesRead: false,
+  meaningAccepted: false,
+  writerInvoked: false,
+  externalSourcesAcquired: false,
+  externalDisclosure: false,
+  sessionInheritedAuthority: false,
+};
+function scBundle() {
+  const a = {
+    ticketId: 'synthetic-a',
+    displayDigest: 'sha256:' + '1'.repeat(64),
+    proposition: 'x + 0 = x',
+    assumptions: ['x is an integer'],
+    resultStatus: 'proved',
+    scope: 'individual-artifact',
+    targetRevision: 'r2',
+    currentness: true,
+    artifactDigest: 'sha256:' + '2'.repeat(64),
+    runLogDigest: 'sha256:' + '3'.repeat(64),
+    limitation: 'synthetic declaration only; no proof or run log provided',
+  };
+  return {
+    schema: 'synthetic-verification-transport-test/v0',
+    currentRevision: 'r2',
+    tickets: [a, { ...a, ticketId: 'synthetic-b', assumptions: [...a.assumptions] }],
+  };
+}
+function scReceive(bundle) {
+  const directory = scratch();
+  try {
+    const input = ticket({ [SC_FIELD]: bundle });
+    const ticketPath = writePair(directory, input);
+    const ticketBefore = fs.readFileSync(ticketPath);
+    const payloadPath = path.join(directory, PAYLOAD_NAME);
+    const payloadBefore = fs.readFileSync(payloadPath);
+    const namesBefore = fs.readdirSync(directory).sort();
+    const receipt = receiveHandoff(ticketPath);
+    assert.equal(receipt.status, 'received');
+    assert.deepStrictEqual(receipt.ticket.unknownFields[SC_FIELD], bundle);
+    assert.deepStrictEqual(receipt.carriedForward.evidence, input.evidence);
+    assert.deepStrictEqual(receipt.claims, SC_CEILING);
+    assert.equal(receipt.ticket.sha256,
+      'sha256:' + crypto.createHash('sha256').update(ticketBefore).digest('hex'));
+    assert.deepStrictEqual(fs.readFileSync(ticketPath), ticketBefore);
+    assert.deepStrictEqual(fs.readFileSync(payloadPath), payloadBefore);
+    assert.deepStrictEqual(fs.readdirSync(directory).sort(), namesBefore);
+    return receipt.ticket.unknownFields[SC_FIELD];
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('SC-00 synthetic opaque evidence: positive transport control', () => {
+  const bundle = scBundle();
+  const received = scReceive(bundle);
+  assert.equal(received.tickets.length, 2);
+  assert.equal(received.tickets[0].ticketId, 'synthetic-a');
+  assert.equal(received.tickets[1].ticketId, 'synthetic-b');
+});
+
+for (const [id, field, value] of [
+  ['SC-01', 'proposition', 'x + 1 = x'],
+  ['SC-02', 'assumptions', ['x is a natural number']],
+  ['SC-03', 'runLogDigest', 'sha256:' + '4'.repeat(64)],
+  ['SC-04-unknown', 'resultStatus', 'unknown'],
+  ['SC-04-timeout', 'resultStatus', 'timeout'],
+  ['SC-04-skip', 'resultStatus', 'skip'],
+  ['SC-04-not-run', 'resultStatus', 'not-run'],
+  ['SC-05', 'targetRevision', 'r1'],
+  ['SC-06', 'scope', 'universal-theorem'],
+]) {
+  test(id + ' synthetic declaration remains separate and uninterpreted', () => {
+    const bundle = scBundle();
+    bundle.tickets[1][field] = value;
+    // Deliberately vary just the named property beyond the fixed distinct IDs.
+    // Some variants would be invalid for a real Producer schema; this test is
+    // of opaque carriage and its claim ceiling, not Producer validation.
+    const received = scReceive(bundle);
+    assert.equal(received.tickets.length, 2);
+    assert.deepStrictEqual(received.tickets[0], scBundle().tickets[0]);
+    assert.deepStrictEqual(received.tickets[1][field], value);
+  });
+}
+
+test('SC-07 opaque extension does not bypass nested authority rejection', () => {
+  const directory = scratch();
+  try {
+    const bundle = scBundle();
+    bundle.tickets[1].grant = 'synthetic-forbidden';
+    const ticketPath = writePair(directory, ticket({ [SC_FIELD]: bundle }));
+    expectRejection(ticketPath, 'handoff-authority-field');
+    assert.deepStrictEqual(fs.readdirSync(directory).sort(), [PAYLOAD_NAME, TICKET_NAME].sort());
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('SC-08 opaque extension does not bypass payload byte checking', () => {
+  const directory = scratch();
+  try {
+    const ticketPath = writePair(directory, ticket({ [SC_FIELD]: scBundle() }));
+    const altered = Buffer.from(PAYLOAD_BYTES);
+    altered[0] ^= 1;
+    assert.equal(altered.length, PAYLOAD_BYTES.length);
+    fs.writeFileSync(path.join(directory, PAYLOAD_NAME), altered);
+    expectRejection(ticketPath, 'handoff-payload-digest-mismatch');
+    assert.deepStrictEqual(fs.readdirSync(directory).sort(), [PAYLOAD_NAME, TICKET_NAME].sort());
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('SC-09 public declaration does not grant disclosure', () => {
+  const bundle = scBundle();
+  bundle.tickets[1].classification = 'public';
+  const received = scReceive(bundle);
+  assert.equal(received.tickets[1].classification, 'public');
+  // scReceive checks externalDisclosure=false; no Host/egress test here.
+});
+
+test('SC-10 v1 comparison: nested evidence projection has only four known fields', () => {
+  const directory = scratch();
+  try {
+    const input = ticket();
+    const original = structuredClone(input.evidence);
+    input.evidence[0][SC_FIELD] = scBundle();
+    const receipt = receiveHandoff(writePair(directory, input));
+    // Current v1 behavior, not a requirement to discard future extensions.
+    assert.deepStrictEqual(receipt.carriedForward.evidence, original);
+    assert.equal(Object.hasOwn(receipt.ticket.unknownFields, 'evidence'), false);
+    assert.deepStrictEqual(receipt.claims, SC_CEILING);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
